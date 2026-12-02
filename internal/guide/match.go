@@ -11,8 +11,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-
-	"github.com/PlatanosVerdes/bifrost/internal/m3u"
 )
 
 // Source is one of the guides GUIDE_SOURCE_URL lists, in its order, and the file it is kept in.
@@ -57,7 +55,6 @@ var (
 // quality tags, punctuation and source markers go, "+" reads "plus", "TV3" reads "TV 3". Loose also
 // drops a country prefix ("DE | Rally TV") and bracketed notes, for when the strict form finds nothing.
 func normName(s string, loose bool) string {
-	s = m3u.GroupKey(s)
 	if loose {
 		s = countryPrefix.ReplaceAllString(s, "")
 		s = bracketed.ReplaceAllString(s, " ")

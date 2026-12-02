@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/PlatanosVerdes/bifrost/internal/config"
 )
 
 func TestStreamInfoReadsFFmpegsListing(t *testing.T) {
@@ -64,7 +66,7 @@ func pick(t *testing.T, url, body string, header map[string]string) (int, string
 func TestPickSwitchesToAnotherSourceOfTheChannel(t *testing.T) {
 	engine := newSourceEngine(map[string]int{slowSource: 4000, fastSource: 4000})
 	srv, h := newSwitchingProxy(t, engine, slowSource, fastSource)
-	h.policy.Behind = 0
+	h.tune(func(c *config.Config) { c.Switch.Behind = 0 })
 	url := srv.URL + "/api/channels/channel-a-1080p/source"
 
 	if code, _ := pick(t, url, `{"id":"`+fastSource+`"}`, nil); code != http.StatusConflict {
@@ -126,8 +128,7 @@ func TestPickOfADeadSourceKeepsTheStream(t *testing.T) {
 	engine := newSourceEngine(map[string]int{slowSource: 4000, fastSource: 4000})
 	engine.dead[fastSource] = true
 	srv, h := newSwitchingProxy(t, engine, slowSource, fastSource)
-	h.policy.Behind = 0
-	h.sourceWait = 300 * time.Millisecond
+	h.tune(func(c *config.Config) { c.Switch.Behind, c.Waits.Source = 0, 300*time.Millisecond })
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -160,7 +161,7 @@ func TestPickOfADeadSourceKeepsTheStream(t *testing.T) {
 }
 
 func TestALoopingSourceGoesAfterTheRestAndOwesItsLoop(t *testing.T) {
-	h := newHub("http://engine", time.Second, time.Second)
+	h := newHub("http://engine")
 	s := &stream{h: h, label: "ch", source: "c", swarm: &swarm{}}
 	h.mu.Lock()
 	h.lastGood["ch"] = "c"
@@ -180,7 +181,7 @@ func TestALoopingSourceGoesAfterTheRestAndOwesItsLoop(t *testing.T) {
 	if got := s.swarm.behindBy(); got != 45*time.Second {
 		t.Error("a source that is not playing added to what the stream owes")
 	}
-	h.noteSource("c", func(f *SourceFacts) { f.LoopedAt = time.Now().Add(-recentlyFailed - time.Minute) })
+	h.noteSource("c", func(f *SourceFacts) { f.LoopedAt = time.Now().Add(-failedLastFor - time.Minute) })
 	s.looped("c", time.Second)
 	if f := h.sourcesOf([]string{"c"})[0]; f.Loops != 1 {
 		t.Errorf("%d loops, want the count started over after a quiet spell", f.Loops)
@@ -188,7 +189,7 @@ func TestALoopingSourceGoesAfterTheRestAndOwesItsLoop(t *testing.T) {
 }
 
 func TestOrderTriesARecentlyFailedSourceLast(t *testing.T) {
-	h := newHub("http://engine", time.Second, time.Second)
+	h := newHub("http://engine")
 	ids := []string{"a", "b", "c"}
 	h.noteOutcome("a", "failed")
 	h.mu.Lock()
@@ -197,9 +198,9 @@ func TestOrderTriesARecentlyFailedSourceLast(t *testing.T) {
 	if got := strings.Join(h.ordered("ch", ids), ""); got != "cba" {
 		t.Errorf("order %q, want the last good first and the failed one last", got)
 	}
-	h.noteSource("a", func(f *SourceFacts) { f.SeenAt = time.Now().Add(-recentlyFailed - time.Minute) })
+	h.noteSource("a", func(f *SourceFacts) { f.SeenAt = time.Now().Add(-failedLastFor - time.Minute) })
 	if got := strings.Join(h.ordered("ch", ids), ""); got != "cab" {
-		t.Errorf("order %q, want a failure older than %s forgotten", got, recentlyFailed)
+		t.Errorf("order %q, want a failure older than %s forgotten", got, failedLastFor)
 	}
 	h.noteOutcome("c", "failed")
 	if got := strings.Join(h.ordered("ch", ids), ""); got != "abc" {
@@ -209,14 +210,14 @@ func TestOrderTriesARecentlyFailedSourceLast(t *testing.T) {
 
 func TestSourceFactsSurviveARestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sources.json")
-	before := newHub("http://engine", time.Second, time.Second)
+	before := newHub("http://engine")
 	before.noteOutcome("dead", "failed")
 	before.noteSource("old", func(f *SourceFacts) { f.Outcome, f.SeenAt = "played", time.Now().Add(-factsKept-time.Hour) })
 	if err := before.saveFacts(path); err != nil {
 		t.Fatal(err)
 	}
 
-	after := newHub("http://engine", time.Second, time.Second)
+	after := newHub("http://engine")
 	after.LoadFacts(path)
 	if got := strings.Join(after.ordered("ch", []string{"dead", "live"}), ","); got != "live,dead" {
 		t.Errorf("after a restart the order is %q, want the source that failed lately last", got)

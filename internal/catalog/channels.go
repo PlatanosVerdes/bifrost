@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/PlatanosVerdes/bifrost/internal/config"
 	"github.com/PlatanosVerdes/bifrost/internal/guide"
 	"github.com/PlatanosVerdes/bifrost/internal/m3u"
 )
@@ -41,16 +42,17 @@ func mergeLists(lists [][]byte) ([]channel, string) {
 	return all, header
 }
 
-func groupChannels(sources []channel) ([]string, map[string]*Group) {
+func groupChannels(sources []channel, cfg *config.Config) ([]string, map[string]*Group) {
+	names := cfg.Names.Rules()
 	var order []string
 	groups := map[string]*Group{}
 	firstList := map[string]int{}
 	for _, src := range sources {
-		key := m3u.GroupKey(src.name)
+		key := names.GroupKey(src.name)
 		id := m3u.Slug(key)
 		g, ok := groups[id]
-		if !ok && src.list > 0 {
-			id, ok = sameChannel(src, order, groups, firstList)
+		if !ok && src.list > 0 && cfg.Link.ByGuideID {
+			id, ok = sameChannel(src, order, groups, firstList, names)
 			g = groups[id]
 		}
 		if !ok {
@@ -72,7 +74,7 @@ func groupChannels(sources []channel) ([]string, map[string]*Group) {
 
 // sameChannel finds the channel an earlier list calls by another name: the one with the same guide id
 // and resolution. None, or more than one, and it stays a channel of its own.
-func sameChannel(src channel, order []string, groups map[string]*Group, firstList map[string]int) (string, bool) {
+func sameChannel(src channel, order []string, groups map[string]*Group, firstList map[string]int, names m3u.Names) (string, bool) {
 	tvg := m3u.Attr(src.extinf, "tvg-id")
 	if tvg == "" {
 		return "", false
@@ -80,7 +82,7 @@ func sameChannel(src channel, order []string, groups map[string]*Group, firstLis
 	match := ""
 	for _, id := range order {
 		g := groups[id]
-		if firstList[id] < src.list && m3u.Attr(g.Extinf, "tvg-id") == tvg && m3u.Height(g.Name) == m3u.Height(m3u.GroupKey(src.name)) {
+		if firstList[id] < src.list && m3u.Attr(g.Extinf, "tvg-id") == tvg && names.Height(g.Name) == names.Height(names.GroupKey(src.name)) {
 			if match != "" {
 				return "", false
 			}
@@ -102,25 +104,27 @@ func stableM3U(header, channelBaseURL string, order []string, groups map[string]
 
 // Lower lists the sources of slug's lower versions, closest resolution first.
 func (c *Catalog) Lower(slug string) []string {
+	cfg := c.settings()
+	names := cfg.Names.Rules()
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	own := c.groups[slug]
 	if own == nil {
 		return nil
 	}
-	tvg, stem, top := m3u.Attr(own.Extinf, "tvg-id"), m3u.ResolutionSuffix.ReplaceAllString(own.Name, ""), m3u.Height(own.Name)
+	tvg, stem, top := m3u.Attr(own.Extinf, "tvg-id"), names.Stem(own.Name), names.Height(own.Name)
 	if tvg == "" || top == 0 {
 		return nil
 	}
 	var siblings []string
 	for s, g := range c.groups {
-		h := m3u.Height(g.Name)
-		if s != slug && h > 0 && h < top && m3u.Attr(g.Extinf, "tvg-id") == tvg && m3u.ResolutionSuffix.ReplaceAllString(g.Name, "") == stem {
+		h := names.Height(g.Name)
+		if s != slug && h > 0 && h < top && m3u.Attr(g.Extinf, "tvg-id") == tvg && (!cfg.Ladder.SameName || names.Stem(g.Name) == stem) {
 			siblings = append(siblings, s)
 		}
 	}
 	sort.Slice(siblings, func(i, j int) bool {
-		return m3u.Height(c.groups[siblings[i]].Name) > m3u.Height(c.groups[siblings[j]].Name)
+		return names.Height(c.groups[siblings[i]].Name) > names.Height(c.groups[siblings[j]].Name)
 	})
 	var ids []string
 	for _, s := range siblings {
@@ -130,7 +134,7 @@ func (c *Catalog) Lower(slug string) []string {
 }
 
 func (c *Catalog) HeightOf(id string) int {
-	return m3u.Height(c.NameOf(id))
+	return c.settings().Names.Rules().Height(c.NameOf(id))
 }
 
 // matchGuideIDs gives a guide id to the channels whose lists named none, in the tags the playlist

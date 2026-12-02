@@ -1,7 +1,11 @@
 // Package catalog turns the channel lists into channels, writes Jellyfin's playlist and guide, and keeps what airs.
 package catalog
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/PlatanosVerdes/bifrost/internal/config"
+)
 
 // The list loop replaces the catalog whole each pass, so a dropped id disappears at once.
 type Catalog struct {
@@ -10,7 +14,15 @@ type Catalog struct {
 	groups map[string]*Group
 	names  map[string]string // content id -> channel name, for log lines
 
-	Blocked *Blocklist // sources taken out from the page, left out of every read
+	Blocked  *Blocklist            // sources taken out from the page, left out of every read
+	Settings func() *config.Config // nil reads the defaults
+}
+
+func (c *Catalog) settings() *config.Config {
+	if c.Settings == nil {
+		return config.Default()
+	}
+	return c.Settings()
 }
 
 func (c *Catalog) Set(order []string, groups map[string]*Group) {

@@ -11,7 +11,7 @@ import (
 )
 
 // Jellyfin can keep pulling a channel after losing its session (a stop that hits an older one): let it
-// go after orphanAfter with no Jellyfin session playing it, and keep it on any doubt. A zap is no doubt:
+// go after orphan_after with no Jellyfin session playing it, and keep it on any doubt. A zap is no doubt:
 // Jellyfin keeps the old channel open for minutes while a channel opened after it is the one it plays.
 const zapAfter = time.Minute
 
@@ -100,9 +100,14 @@ func (h *Hub) open() []*stream {
 	return out
 }
 
-func (h *Hub) CloseOrphans(every, after time.Duration) {
-	o := &orphans{after: after, unseen: map[*stream]time.Time{}}
+// CloseOrphans rereads orphan_after on every pass; 0 closes nothing.
+func (h *Hub) CloseOrphans(every time.Duration) {
+	o := &orphans{unseen: map[*stream]time.Time{}}
 	for range time.Tick(every) {
+		if o.after = h.settings().OrphanAfter; o.after <= 0 {
+			clear(o.unseen)
+			continue
+		}
 		streams := h.open()
 		if len(streams) == 0 {
 			o.pass(time.Now(), nil, []JellyfinPlayback{})
@@ -113,7 +118,7 @@ func (h *Hub) CloseOrphans(every, after time.Duration) {
 			playing = nil
 		}
 		for _, s := range o.pass(time.Now(), streams, playing) {
-			log.Printf("[proxy] %s closed: no Jellyfin session plays it, left open by a zap or for %s", s.label, after)
+			log.Printf("[proxy] %s closed: no Jellyfin session plays it, left open by a zap or for %s", s.label, o.after)
 			s.cancel()
 		}
 	}

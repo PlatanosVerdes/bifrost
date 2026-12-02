@@ -54,6 +54,10 @@ bifrost:
 
 Point Jellyfin's tuner at `/data/channels_ace.m3u` and its XMLTV provider at `/data/guide.xml`.
 
+How bifrost behaves (waits, source switching, how channel names are read) is in a YAML file,
+`/config/bifrost.yml` by default, reread while it runs so an edit cuts no stream; without it the
+defaults apply. [docs/bifrost.example.yml](docs/bifrost.example.yml) lists every key.
+
 `SOURCE_URLS` takes the channel lists in one of three forms:
 
 | Form | Example |

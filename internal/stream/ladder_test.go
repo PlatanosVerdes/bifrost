@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/PlatanosVerdes/bifrost/internal/catalog"
+	"github.com/PlatanosVerdes/bifrost/internal/config"
 )
 
 func entry(name, tvg string, ids ...string) *catalog.Group {
@@ -44,11 +45,9 @@ func TestStarvingChannelStepsDownAndBackUp(t *testing.T) {
 		"channel-a-1080p": entry("Channel A 1080p", "Channel A HD", slowSource),
 		"channel-a-720p":  entry("Channel A 720p", "Channel A HD", fastSource),
 	})
-	h.ladder = true
-	h.policy.Cooldown = 100 * time.Millisecond
-	after := stepUpAfter
-	stepUpAfter = 300 * time.Millisecond
-	t.Cleanup(func() { stepUpAfter = after })
+	h.tune(func(c *config.Config) {
+		c.Switch.Cooldown, c.Ladder.StepUpAfter = 100*time.Millisecond, 300*time.Millisecond
+	})
 
 	var mu sync.Mutex
 	var notices []string

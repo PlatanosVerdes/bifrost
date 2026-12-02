@@ -14,7 +14,7 @@ import (
 
 // A survey opens a channel's other sources one after another, each for a few seconds, for the
 // picture and facts the picker shows. Each open costs the engine a swarm join and a few MB, so a
-// machine checks as many channels at once as MACHINE_SIZE allows, one source each.
+// machine checks as many channels at once as its machine size allows, one source each.
 const (
 	surveyFor = 10 * time.Second
 	// Sources that work gave video within about 3 s; a check gives up on the rest well before a pick would.
@@ -88,16 +88,17 @@ func (h *Hub) surveyBusy(r *http.Request, slug string) string {
 	if h.surveys[slug] != nil {
 		return i18n.T(r, "This channel's sources are being checked already")
 	}
-	if len(h.surveys) < h.surveyMax {
+	most := h.settings().Limits().Surveys
+	if len(h.surveys) < most {
 		return ""
 	}
-	if h.surveyMax == 1 {
+	if most == 1 {
 		for other := range h.surveys {
 			name, _ := h.table.Lookup(other)
 			return i18n.T(r, "This machine checks one channel at a time: %s is being checked", name)
 		}
 	}
-	return i18n.T(r, "This machine checks %d channels at a time, try again when one ends", h.surveyMax)
+	return i18n.T(r, "This machine checks %d channels at a time, try again when one ends", most)
 }
 
 func (h *Hub) runSurvey(slug string, todo []string) {
@@ -123,7 +124,7 @@ func (h *Hub) surveyOne(name, id string) {
 	label := name + " [survey " + short(id) + "]"
 	h.waitForSwitches()
 	start := time.Now()
-	openBy := start.Add(min(h.sourceWait, surveyOpenWait))
+	openBy := start.Add(min(h.settings().Waits.Source, surveyOpenWait))
 	ctx, cancel := context.WithTimeout(context.Background(), time.Until(openBy)+surveyFor+5*time.Second)
 	defer cancel()
 	// open() looks at its deadline only between attempts; a request the engine holds would hold the check.

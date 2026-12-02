@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/PlatanosVerdes/bifrost/internal/config"
 )
 
 func pass(t *testing.T, m *memory, list string, failed ...string) (string, []string, map[string]*Group) {
@@ -16,8 +18,9 @@ func pass(t *testing.T, m *memory, list string, failed ...string) (string, []str
 func passAt(t *testing.T, m *memory, list string, now time.Time, failed ...string) (string, []string, map[string]*Group) {
 	t.Helper()
 	sources, header := parseAndDedup([]byte(list))
-	order, groups := groupChannels(sources)
-	order = m.keep(order, groups, func(id string) bool { return strings.Contains(strings.Join(failed, " "), id) }, now)
+	order, groups := groupChannels(sources, config.Default())
+	order = m.keep(order, groups, func(id string) bool { return strings.Contains(strings.Join(failed, " "), id) }, now,
+		config.Default().Sources.KeepDropped)
 	return stableM3U(header, "http://bifrost:6879/channel/", order, groups), order, groups
 }
 
@@ -100,12 +103,5 @@ func TestKeptSourceIsForgottenThreeDaysAfterTheListDroppedIt(t *testing.T) {
 	_, order, groups = passAt(t, &memory{path: path}, dropped, start.Add(5*24*time.Hour+2*time.Hour))
 	if len(order) != 2 || len(groups[order[0]].IDs) != 2 {
 		t.Errorf("order %v, first %+v: want the source forgotten three days after it left again", order, groups[order[0]])
-	}
-}
-
-func TestAShorterWindowForgetsSooner(t *testing.T) {
-	m := &memory{keepFor: time.Hour}
-	if m.window() != time.Hour || (&memory{}).window() != KeepDroppedFor {
-		t.Fatal("window")
 	}
 }

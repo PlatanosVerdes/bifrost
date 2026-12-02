@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/PlatanosVerdes/bifrost/internal/catalog"
+	"github.com/PlatanosVerdes/bifrost/internal/config"
 	"github.com/PlatanosVerdes/bifrost/internal/httpx"
 	"github.com/PlatanosVerdes/bifrost/internal/i18n"
 	"github.com/PlatanosVerdes/bifrost/internal/stream"
@@ -17,6 +18,7 @@ type API struct {
 	Hub     *stream.Hub
 	Catalog *catalog.Catalog
 	List    *catalog.Board
+	Config  *config.Watcher // nil in tests
 }
 
 func (a *API) serveStatus(w http.ResponseWriter, r *http.Request) {
@@ -29,6 +31,9 @@ func (a *API) serveStatus(w http.ResponseWriter, r *http.Request) {
 		"jellyfin": jellyfin,
 		"recent":   a.Hub.RecentOpens(),
 		"streams":  a.Hub.StreamsNow(),
+	}
+	if a.Config != nil {
+		body["config"] = a.Config.Status()
 	}
 	if playing, asked, err := a.Hub.JellyfinPlaying(); asked && err != nil {
 		body["jellyfin_error"] = err.Error()

@@ -46,12 +46,12 @@ better source of its channel, under rules meant never to leave them with nothing
 
 - **Only once it owes enough video.** Every sample adds what the download fell short of the bitrate
   (0.8x for 5 s owes 1 s of video) and takes off what it ran ahead, and a probe starts once the
-  stream owes `SWITCH_BEHIND`: about 10 s into a starve at 0.5x, and within minutes on a source that
+  stream owes `switch.behind`: about 10 s into a starve at 0.5x, and within minutes on a source that
   flaps between 0.9x and just over 1x. Waiting for a starve to last 30 s missed those: each flap above
   the bitrate restarted the clock, while the TV froze.
 - **One probe at a time, on the whole machine, and rarely.** The probe is a second engine session
   for the candidate's content id, next to the one playing. It lasts the open (at most 15 s) plus
-  `PROBE_FOR`, and the channel waits `PROBE_COOLDOWN` after it before another. Candidates are
+  `switch.probe_for`, and the channel waits `switch.cooldown` after it before another. Candidates are
   taken in turn: one never probed first, else the one probed longest ago. The probe asks the engine
   with a `pid` of its own: the engine stops a player's previous download when it starts a new one,
   and without a pid a player is its address, so the first probe stopped the very stream it was
@@ -63,12 +63,12 @@ better source of its channel, under rules meant never to leave them with nothing
   headroom is its download over the channel's measured bitrate, or its own if higher (sources of
   one channel can differ: one measured 470 KB/s, another 850), against the playing source's
   average over the last 30 s.
-- **Clearly better or nothing.** It is switched to when it keeps up, at `SWITCH_MIN_HEADROOM` (1.1x)
-  or more, and beats the playing source by `SWITCH_MARGIN` (0.2). When no source keeps up, the
+- **Clearly better or nothing.** It is switched to when it keeps up, at `switch.min_headroom` (1.1x)
+  or more, and beats the playing source by `switch.margin` (0.2). When no source keeps up, the
   least bad one is taken only by twice that margin: 0.95x is worth leaving 0.5x for, not 0.7x. A
   candidate with fewer than half the playing source's peers needs one margin more. One that
   stalled in its last sample or gave fewer than two usable samples keeps the stream where it is. A
-  playing source that recovered meanwhile and keeps up on average is left only for 1.3x or more,
+  playing source that recovered meanwhile and keeps up on average is left only for `ladder.step_up_ratio` (1.3x) or more,
   and its margin and a half: a source at 1.0x lost to one at 1.56x. One that only recovered
   between two starves (0.85x on average) does not count as recovered.
 - **The playing source is not touched until the new one delivers.** Each source has its own
@@ -84,6 +84,13 @@ better source of its channel, under rules meant never to leave them with nothing
   source becomes the channel's last good one. The remux costs ~0.6% of a Pi 4 core and ~8 MB per
   stream; without ffmpeg (`FFMPEG=off`, or not found) sources are relayed raw, packet-aligned, and a
   switch may freeze some players.
+- **The sound the TV started with.** A Samsung TV playing direct went silent after a switch from a
+  source with MP2 audio to one with AAC. With `switch.same_audio` a stream moves only to a source
+  whose first audio track has the codec and layout ("AAC stereo") of the source it started on; the
+  language may differ. A candidate already known to differ is never probed; one whose audio nobody
+  has listed yet is listed from the bytes its probe read, once it measures better, and refused if
+  it differs. A source with video and no audio track is never switched to (`sources.require_audio`),
+  and is tried last when a channel opens. Picking a source on the page skips both checks.
 - **A probe that fails changes nothing.** One that never opens, sends no video, ends, or is not
   better is closed, and the reason is logged and kept in the stream's `last_probe`.
 
@@ -106,10 +113,11 @@ Each playing stream in `/api/status` carries:
 A channel's 720p and 1080p versions are separate entries with the same guide id. When a channel
 starves and none of its own sources is clearly better, its lower versions' sources (closest first)
 are probed the same way, and the stream steps down to one that keeps up: same broadcast, fewer pixels,
-no stalls. After `5m` stable there, its own sources are probed again and it steps back up only to
-one measuring 1.3x or more, so it does not bounce. Jellyfin shows the TV a short message on each
+no stalls. After `ladder.step_up_after` (5m) stable there, its own sources are probed again and it
+steps back up only to one measuring `ladder.step_up_ratio` (1.3x) or more, so it does not bounce. Jellyfin shows the TV a short message on each
 step ("Switched to 720p: the 1080p source was too slow", "Back to 1080p"): one call to its sessions
-API, nothing in the video path. Never across channels: only names that differ in the resolution.
+API, nothing in the video path. Never across channels: only names that differ in the resolution (`ladder.same_name`), by the
+`names.resolution` pattern.
 
 ### Picking a source by hand
 
@@ -121,7 +129,7 @@ stream where it was.
 
 ## While nothing delivers
 
-With ffmpeg available (and `SLATE` not `off`) a channel does not answer with an error. The viewer is
+With ffmpeg available (and `slate` not `false`) a channel does not answer with an error. The viewer is
 sent a 24 s looping slate at once, so the player starts without waiting: a loading slate ("Tuning in…")
 while the sources are first tried, then the off-air slate ("Waiting for the broadcast") after 30 s with
 no video, or sooner if every source has already failed. The 30 s do not wait for the search: a channel
@@ -137,7 +145,7 @@ Jellyfin can lose track of a session and keep pulling a channel with nobody in f
 cut off mid-stream (a bifrost restart) reopens the channel, and its later "stopped" is applied to the
 old session, so the engine goes on downloading a stream for nobody. Once a minute, while a stream is
 open, bifrost asks Jellyfin which channels its sessions play. A stream whose every viewer is Jellyfin
-(by User-Agent) and that no session has played for `ORPHAN_AFTER` in a row is let go, with a
+(by User-Agent) and that no session has played for `orphan_after` in a row is let go, with a
 `[proxy] … closed: no Jellyfin session has played it` line. It never closes on doubt: not while a
 viewer that is not Jellyfin is on it, and not while Jellyfin cannot be asked. The `[proxy] …
 requested` line names who opened a stream, `Jellyfin` or `direct: <User-Agent>`.

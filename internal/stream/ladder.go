@@ -12,12 +12,6 @@ import (
 // A channel's 720p and 1080p versions share a guide id: a starving channel steps down to a lower
 // version's source and back up once its own measures clearly better, never to another channel.
 
-var (
-	// Back up only on clear headroom, so a step does not bounce straight down again.
-	stepUpAfter    = 5 * time.Minute
-	stepUpHeadroom = 1.3
-)
-
 // announce tells the Jellyfin sessions playing a channel what changed, as an on-screen message.
 func (h *Hub) announce(channel, text string) {
 	if h.jellyfinURL == "" {

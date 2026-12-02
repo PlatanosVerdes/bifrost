@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/PlatanosVerdes/bifrost/internal/config"
 	"github.com/PlatanosVerdes/bifrost/internal/guide"
 )
 
@@ -25,7 +26,7 @@ acestream://9c588ac92554746c489bc553773d959f6d2dfd8e
 func build(t *testing.T, list string) (string, map[string]*Group) {
 	t.Helper()
 	sources, header := parseAndDedup([]byte(list))
-	order, groups := groupChannels(sources)
+	order, groups := groupChannels(sources, config.Default())
 	return stableM3U(header, "http://bifrost:6879/channel/", order, groups), groups
 }
 
@@ -70,12 +71,12 @@ func TestRotatedIDsLeaveThePlaylistAlone(t *testing.T) {
 func TestCatalogIsReplacedWhole(t *testing.T) {
 	cat := &Catalog{}
 	_, groups := build(t, sample)
-	order, _ := groupChannels(func() []channel { s, _ := parseAndDedup([]byte(sample)); return s }())
+	order, _ := groupChannels(func() []channel { s, _ := parseAndDedup([]byte(sample)); return s }(), config.Default())
 	cat.Set(order, groups)
 
 	trimmed := strings.Replace(sample, "acestream://9c588ac92554746c489bc553773d959f6d2dfd8e\n", "acestream://\n", 1)
 	sources, _ := parseAndDedup([]byte(trimmed))
-	cat.Set(groupChannels(sources))
+	cat.Set(groupChannels(sources, config.Default()))
 	_, ids := cat.Lookup("channel-a-1080p")
 	for _, id := range ids {
 		if id == "9c588ac92554746c489bc553773d959f6d2dfd8e" {
@@ -91,14 +92,14 @@ func TestCatalogIsReplacedWhole(t *testing.T) {
 func TestWatchedChannelIsKeptWhenTheListDropsIt(t *testing.T) {
 	cat := &Catalog{}
 	sources, _ := parseAndDedup([]byte(sample))
-	cat.Set(groupChannels(sources))
+	cat.Set(groupChannels(sources, config.Default()))
 
 	watching := func() map[string]bool { return map[string]bool{"channel-plus-d-720p": true} }
 	l := &Lister{Catalog: cat, Watching: watching}
 
 	without := strings.Replace(sample, "acestream://3ace1463a7cad979c3a4002b245487e9982e9f1a\n", "acestream://\n", 1)
 	sources, _ = parseAndDedup([]byte(without))
-	order, groups := groupChannels(sources)
+	order, groups := groupChannels(sources, config.Default())
 	order = l.keepWatched(order, groups)
 	if groups["channel-plus-d-720p"] == nil || order[len(order)-1] != "channel-plus-d-720p" {
 		t.Errorf("order %v: the watched channel was dropped", order)
@@ -164,7 +165,7 @@ acestream://aaaa000000000000000000000000000000000002
 
 func TestListsJoinOnNameOrGuideID(t *testing.T) {
 	sources, header := mergeLists([][]byte{[]byte(sample), []byte(otherList)})
-	order, groups := groupChannels(sources)
+	order, groups := groupChannels(sources, config.Default())
 	a := groups["channel-a-1080p"]
 	if a == nil || len(a.IDs) != 4 || a.IDs[3] != "aaaa000000000000000000000000000000000001" {
 		t.Fatalf("channel a = %+v, want its three ids, then the other list's under another name, the repeated id once", a)
@@ -196,7 +197,7 @@ acestream://3000000000000000000000000000000000000000
 acestream://4000000000000000000000000000000000000000
 `
 	sources, _ := mergeLists([][]byte{[]byte(first), []byte(second)})
-	_, groups := groupChannels(sources)
+	_, groups := groupChannels(sources, config.Default())
 	if len(groups) != 4 {
 		t.Errorf("channels %v, want the ambiguous one and the other resolution kept apart", groups)
 	}
@@ -224,5 +225,59 @@ func TestListDownFallsBackToItsLastCopy(t *testing.T) {
 	}
 	if got := l.readList([]string{srv.URL + "/never.m3u"}, &s, map[string]int{}); got != nil {
 		t.Errorf("a list never read gave %q, want nothing", got)
+	}
+}
+
+func TestLinkingByGuideIDCanBeTurnedOff(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name     string
+		byGuide  bool
+		ownEntry bool
+	}{
+		{"by guide id", true, false},
+		{"by name only", false, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			settings := config.Default()
+			settings.Link.ByGuideID = c.byGuide
+			sources, _ := mergeLists([][]byte{[]byte(sample), []byte(otherList)})
+			_, groups := groupChannels(sources, settings)
+			if own := groups["chan-a-fhd-1080p"] != nil; own != c.ownEntry {
+				t.Errorf("the other list's name for channel a is a channel of its own: %t, want %t", own, c.ownEntry)
+			}
+		})
+	}
+}
+
+func TestLadderSiblingsNeedTheSameNameUnlessTurnedOff(t *testing.T) {
+	t.Parallel()
+	entry := func(name, tvg, id string) *Group {
+		return &Group{Name: name, IDs: []string{id}, Extinf: `#EXTINF:-1 tvg-id="` + tvg + `",` + name}
+	}
+	for _, c := range []struct {
+		name     string
+		sameName bool
+		want     string
+	}{
+		{"same name", true, "b"},
+		{"any name with the guide id", false, "bd"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			settings := config.Default()
+			settings.Ladder.SameName = c.sameName
+			cat := &Catalog{Settings: func() *config.Config { return settings }}
+			cat.Set([]string{"z1080", "z720", "y720", "z480"}, map[string]*Group{
+				"z1080": entry("Kanal Zeta 1080p", "Zeta", "a"),
+				"z720":  entry("Kanal Zeta 720p", "Zeta", "b"),
+				"y720":  entry("Kanal Zeta 2 720p", "Zeta 2", "c"),
+				"z480":  entry("Zeta Uno 480p", "Zeta", "d"),
+			})
+			if got := strings.Join(cat.Lower("z1080"), ""); got != c.want {
+				t.Errorf("lower of the 1080p is %q, want %q", got, c.want)
+			}
+		})
 	}
 }
