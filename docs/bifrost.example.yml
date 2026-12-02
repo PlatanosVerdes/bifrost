@@ -29,13 +29,19 @@ switch:
   min_headroom: 1.1     # a probed source needs this to be switched to
   margin: 0.2           # and this much more than the playing source
   starving_below: 1     # a sample is short under this times the bitrate; only raised to test switching
-  same_audio: true      # move only to a source whose first audio track has the codec and layout the stream started with
 
 sources:
   failed_last_for: 15m   # a source that failed or looped this lately is tried after the others
-  require_audio: true    # a source with video and no audio track is tried last and never switched to
-  audio_to_aac: true     # audio that is not all AAC is re-encoded to AAC stereo, the codec of the slate the TV starts on
   keep_dropped: 72h      # how long a channel or source the list dropped stays in the playlist; 0 plays the list as it is
+
+audio:
+  copy: [aac]            # codecs passed to the TV as they come; "to" must be one of them
+  to: aac                # every other codec ("mp2", "ac3", ...) is re-encoded to this: aac or ac3; empty copies everything
+  channels: 2            # of the re-encoded audio; 5.1 is 6
+  sample_rate: 48000
+  bitrate: 128k
+  same_on_switch: true   # move only to a source whose audio reaches the TV with the codec and layout the stream started with
+  required: true         # a source with video and no audio track is tried last and never switched to
 
 slate: true          # the loading and off-air slates while a channel has no video; needs ffmpeg
 orphan_after: 15m    # let go a stream only Jellyfin holds once no Jellyfin session has played it this long; 0 never

@@ -25,11 +25,7 @@ const (
 )
 
 // Loglevel info gives the stream listing the page shows; the rest of stderr is probing-decoder noise.
-func remuxArgs(toAAC bool) []string {
-	audio := []string{"-c:a", "copy"}
-	if toAAC {
-		audio = []string{"-c:a", "aac", "-b:a", "128k", "-ac", "2", "-ar", "48000"}
-	}
+func remuxArgs(audio []string) []string {
 	args := []string{"-hide_banner", "-nostdin", "-nostats", "-loglevel", "info",
 		"-probesize", "2000000", "-analyzeduration", "2000000", "-f", "mpegts", "-i", "pipe:0",
 		"-map", "0:v:0", "-map", "0:a?", "-c:v", "copy"}
@@ -46,9 +42,9 @@ type remux struct {
 	delivered bool // set by the relay once it has played something from this run
 }
 
-func startRemux(parent context.Context, bin, label string, toAAC bool, onInfo func(height int, audio string)) (*remux, error) {
+func startRemux(parent context.Context, bin, label string, audio []string, onInfo func(height int, audio string)) (*remux, error) {
 	ctx, cancel := context.WithCancel(parent)
-	cmd := exec.CommandContext(ctx, bin, remuxArgs(toAAC)...)
+	cmd := exec.CommandContext(ctx, bin, remuxArgs(audio)...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		cancel()

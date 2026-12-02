@@ -22,7 +22,7 @@ RUN ./configure --disable-everything --disable-autodetect --disable-network --di
         --enable-protocol=pipe --enable-demuxer=mpegts --enable-muxer=mpegts \
         --enable-parser=h264,hevc,mpegvideo,mpeg4video,vc1,aac,aac_latm,ac3,mpegaudio,dca,opus \
         --enable-decoder=h264,hevc,mpeg2video,mpeg4,vc1,aac,aac_latm,ac3,eac3,mp2,mp3,dca,opus \
-        --enable-encoder=mjpeg,aac --enable-muxer=mjpeg --enable-filter=scale,format,aresample,aformat,anull \
+        --enable-encoder=mjpeg,aac,ac3 --enable-muxer=mjpeg --enable-filter=scale,format,aresample,aformat,anull \
     && make -j"$(nproc)" ffmpeg && strip ffmpeg && cp ffmpeg /ffmpeg
 
 FROM alpine:3.21

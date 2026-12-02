@@ -170,7 +170,7 @@ func (h *Hub) ordered(slug string, ids []string) []string {
 	for _, id := range ids {
 		f := h.facts[id]
 		if f != nil && f.Outcome == "failed" && time.Since(f.SeenAt) < settings.Sources.FailedLastFor ||
-			settings.Sources.RequireAudio && f.silent() {
+			settings.Audio.Required && f.silent() {
 			failed[id] = true
 		}
 	}

@@ -7,6 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -22,6 +25,7 @@ type Config struct {
 	Waits       Waits         `yaml:"waits"`
 	Switch      Switch        `yaml:"switch"`
 	Sources     Sources       `yaml:"sources"`
+	Audio       Audio         `yaml:"audio"`
 	Slate       bool          `yaml:"slate"`
 	OrphanAfter time.Duration `yaml:"orphan_after"`
 }
@@ -64,14 +68,63 @@ type Switch struct {
 	MinHeadroom   float64       `yaml:"min_headroom"`
 	Margin        float64       `yaml:"margin"`
 	StarvingBelow float64       `yaml:"starving_below"`
-	SameAudio     bool          `yaml:"same_audio"`
 }
 
 type Sources struct {
 	FailedLastFor time.Duration `yaml:"failed_last_for"`
-	RequireAudio  bool          `yaml:"require_audio"`
-	AudioToAAC    bool          `yaml:"audio_to_aac"`
 	KeepDropped   time.Duration `yaml:"keep_dropped"`
+}
+
+type Audio struct {
+	Copy         []string `yaml:"copy"`
+	To           string   `yaml:"to"`
+	Channels     int      `yaml:"channels"`
+	SampleRate   int      `yaml:"sample_rate"`
+	Bitrate      string   `yaml:"bitrate"`
+	SameOnSwitch bool     `yaml:"same_on_switch"`
+	Required     bool     `yaml:"required"`
+}
+
+// Encoders the image's ffmpeg is built with.
+var audioEncoders = map[string]bool{"aac": true, "ac3": true}
+
+var bitrate = regexp.MustCompile(`^[1-9]\d*k$`)
+
+// Copies says whether a track of this codec ("AAC", "mp2") reaches the player as it comes.
+func (a Audio) Copies(codec string) bool {
+	if a.To == "" {
+		return true
+	}
+	return slices.ContainsFunc(a.Copy, func(c string) bool { return strings.EqualFold(c, codec) })
+}
+
+// Layout names the converted channel count the way ffmpeg's listing does.
+func (a Audio) Layout() string {
+	switch a.Channels {
+	case 1:
+		return "mono"
+	case 2:
+		return "stereo"
+	case 6:
+		return "5.1"
+	}
+	return fmt.Sprintf("%d channels", a.Channels)
+}
+
+func (a Audio) validate() error {
+	switch {
+	case a.To != "" && !audioEncoders[a.To]:
+		return fmt.Errorf("audio.to: %q is not aac, ac3 or empty (copy everything)", a.To)
+	case a.To != "" && !a.Copies(a.To):
+		return fmt.Errorf("audio.copy: must list %q, or the converted audio would be converted again", a.To)
+	case a.Channels < 1 || a.Channels > 6:
+		return fmt.Errorf("audio.channels: %d is not 1 to 6", a.Channels)
+	case a.SampleRate != 32000 && a.SampleRate != 44100 && a.SampleRate != 48000:
+		return fmt.Errorf("audio.sample_rate: %d is not 32000, 44100 or 48000", a.SampleRate)
+	case !bitrate.MatchString(a.Bitrate):
+		return fmt.Errorf("audio.bitrate: %q is not like 128k", a.Bitrate)
+	}
+	return nil
 }
 
 // Limits are what depends on the hardware bifrost runs on, all set by machine so a bigger box raises them together.
@@ -100,8 +153,10 @@ var defaults = func() *Config {
 		Ladder:  Ladder{Enabled: true, SameName: true, StepUpAfter: 5 * time.Minute, StepUpRatio: 1.3},
 		Waits:   Waits{Max: 45 * time.Second, Source: 25 * time.Second, Channel: 90 * time.Second, Linger: 10 * time.Second},
 		Switch: Switch{Behind: 5 * time.Second, ProbeFor: 20 * time.Second, Cooldown: 3 * time.Minute,
-			MinHeadroom: 1.1, Margin: 0.2, StarvingBelow: 1, SameAudio: true},
-		Sources:     Sources{FailedLastFor: 15 * time.Minute, RequireAudio: true, AudioToAAC: true, KeepDropped: 72 * time.Hour},
+			MinHeadroom: 1.1, Margin: 0.2, StarvingBelow: 1},
+		Sources: Sources{FailedLastFor: 15 * time.Minute, KeepDropped: 72 * time.Hour},
+		Audio: Audio{Copy: []string{"aac"}, To: "aac", Channels: 2, SampleRate: 48000, Bitrate: "128k",
+			SameOnSwitch: true, Required: true},
 		Slate:       true,
 		OrphanAfter: 15 * time.Minute,
 	}
@@ -114,6 +169,7 @@ var defaults = func() *Config {
 // Default is the behaviour bifrost has with no file; the copy is the caller's to change.
 func Default() *Config {
 	c := *defaults
+	c.Audio.Copy = slices.Clone(defaults.Audio.Copy)
 	return &c
 }
 
@@ -137,6 +193,9 @@ func (c *Config) validate() error {
 		return fmt.Errorf("names: %w", err)
 	}
 	c.Names.rules = rules
+	if err := c.Audio.validate(); err != nil {
+		return err
+	}
 	if _, ok := machines[c.Machine]; !ok {
 		return fmt.Errorf("machine: %q is not small, medium or large", c.Machine)
 	}

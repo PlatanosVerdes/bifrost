@@ -296,7 +296,7 @@ func (s *stream) probe(ctx context.Context, cand, current string, w *swarm, step
 	startedOn := s.firstSource
 	s.mu.Unlock()
 	s.h.mu.Lock()
-	learn := s.h.thumbs != nil && (p.SameAudio || settings.Sources.RequireAudio) && !s.h.facts[cand].listed()
+	learn := s.h.thumbs != nil && (settings.Audio.SameOnSwitch || settings.Audio.Required) && !s.h.facts[cand].listed()
 	s.h.mu.Unlock()
 	start := time.Now()
 	before := w.reading(start.Add(-s.h.judgeOver))
