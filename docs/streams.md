@@ -85,17 +85,17 @@ better source of its channel, under rules meant never to leave them with nothing
   stream; without ffmpeg (`FFMPEG=off`, or not found) sources are relayed raw, packet-aligned, and a
   switch may freeze some players.
 - **The sound the TV started with.** A Samsung TV playing direct went silent after a switch from a
-  source with MP2 audio to one with AAC. With `switch.same_audio` a stream moves only to a source
+  source with MP2 audio to one with AAC. With `audio.same_on_switch` a stream moves only to a source
   whose first audio track has the codec and layout ("AAC stereo") of the source it started on; the
   language may differ. A candidate already known to differ is never probed; one whose audio nobody
   has listed yet is listed from the bytes its probe read, once it measures better, and refused if
-  it differs. A source with video and no audio track is never switched to (`sources.require_audio`),
+  it differs. A source with video and no audio track is never switched to (`audio.required`),
   and is tried last when a channel opens. Picking a source on the page skips both checks.
 - **One codec from the slate on.** The TV sets its audio decoder on the slate, which is AAC, so an
-  MP2 source after it played silent even with no switch. With `sources.audio_to_aac` the remux
-  re-encodes any audio that is not all AAC to AAC stereo 48 kHz (about 8% of one Pi core per
-  playing channel) and copies AAC as is; a source whose audio is not known yet is re-encoded.
-  `same_audio` then compares what the TV gets, not what the source sends.
+  MP2 source after it played silent even with no switch. The remux copies the codecs in `audio.copy`
+  and re-encodes the rest to `audio.to` (AAC stereo 48 kHz by default, about 8% of one Pi core per
+  playing channel); a source whose audio is not known yet is re-encoded. `same_on_switch` then
+  compares what the TV gets, not what the source sends.
 - **A probe that fails changes nothing.** One that never opens, sends no video, ends, or is not
   better is closed, and the reason is logged and kept in the stream's `last_probe`.
 

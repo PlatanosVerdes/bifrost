@@ -66,6 +66,10 @@ func TestParseReadsOverTheDefaults(t *testing.T) {
 		{"a section and a scalar", "waits:\n  linger: 0s\nslate: false\n", func(c *Config) { c.Waits.Linger, c.Slate = 0, false }},
 		{"a bigger machine", "machine: large\n", func(c *Config) { c.Machine = "large" }},
 		{"a ratio as an integer", "ladder:\n  step_up_ratio: 2\n", func(c *Config) { c.Ladder.StepUpRatio = 2 }},
+		{"audio to AC3 5.1", "audio:\n  copy: [ac3, aac]\n  to: ac3\n  channels: 6\n", func(c *Config) {
+			c.Audio.Copy, c.Audio.To, c.Audio.Channels = []string{"ac3", "aac"}, "ac3", 6
+		}},
+		{"audio copied as it comes", "audio:\n  to: \"\"\n", func(c *Config) { c.Audio.To = "" }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -97,6 +101,12 @@ func TestParseRefusesWhatWouldSilentlyDoNothing(t *testing.T) {
 		{"a resolution without its group", "names:\n  resolution: '\\s+\\d{3,4}p$'\n", "one group"},
 		{"a marker that does not compile", "names:\n  source_marker: '*'\n", "source marker"},
 		{"a list for a section", "switch: [1, 2]\n", "line 1"},
+		{"an encoder the image lacks", "audio:\n  to: opus\n  copy: [opus]\n", "audio.to"},
+		{"converted audio not copied", "audio:\n  copy: [ac3]\n", "audio.copy"},
+		{"no channels", "audio:\n  channels: 0\n", "audio.channels"},
+		{"an odd sample rate", "audio:\n  sample_rate: 22050\n", "audio.sample_rate"},
+		{"a bitrate without its unit", "audio:\n  bitrate: 128\n", "audio.bitrate"},
+		{"the old key", "switch:\n  same_audio: true\n", "same_audio"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

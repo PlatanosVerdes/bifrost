@@ -111,7 +111,7 @@ func TestRemuxedSwitchKeepsOneClock(t *testing.T) {
 	reb := newRebaser()
 	var joined []byte
 	for i, src := range [][]byte{a, b} {
-		r, err := startRemux(context.Background(), bin, "test", false, func(int, string) {})
+		r, err := startRemux(context.Background(), bin, "test", []string{"-c:a", "copy"}, func(int, string) {})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -610,7 +610,7 @@ func (s *stream) remux(ctx context.Context, up *upstream) *remux {
 	if s.h.ffmpeg == "" {
 		return nil
 	}
-	r, err := startRemux(ctx, s.h.ffmpeg, s.label+" ["+short(up.id)+"]", s.h.reencodesAudio(up.id), func(height int, audio string) {
+	r, err := startRemux(ctx, s.h.ffmpeg, s.label+" ["+short(up.id)+"]", s.h.audioArgs(up.id), func(height int, audio string) {
 		s.h.noteSource(up.id, func(f *SourceFacts) { f.Height, f.Audio = height, audio })
 	})
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -48,13 +49,17 @@ func audioFormat(audio string) string {
 	return format
 }
 
-// allAAC says whether every audio track of a listing is plain AAC, which the remux then copies as is.
-func allAAC(audio string) bool {
+// copiedAsIs says whether every audio track of a listing has a codec the remux passes on untouched.
+func copiedAsIs(a config.Audio, audio string) bool {
+	if a.To == "" {
+		return true
+	}
 	if audio == "" {
 		return false
 	}
 	for _, track := range strings.Split(audio, ", ") {
-		if !strings.HasPrefix(track, "AAC ") {
+		codec, _, _ := strings.Cut(track, " ")
+		if !a.Copies(codec) {
 			return false
 		}
 	}
@@ -62,36 +67,37 @@ func allAAC(audio string) bool {
 }
 
 // deliveredFormat is the audio a player gets from a source once the remux has passed it on.
-func deliveredFormat(settings *config.Config, audio string) string {
-	if settings.Sources.AudioToAAC && !allAAC(audio) {
-		return "AAC stereo"
+func deliveredFormat(a config.Audio, audio string) string {
+	if !copiedAsIs(a, audio) {
+		return strings.ToUpper(a.To) + " " + a.Layout()
 	}
 	return audioFormat(audio)
 }
 
-// reencodesAudio is true unless the source is known to carry only AAC: an unknown source costs a
-// little CPU rather than a silent TV.
-func (h *Hub) reencodesAudio(id string) bool {
-	if !h.settings().Sources.AudioToAAC {
-		return false
-	}
+// audioArgs converts unless the source is known to carry only copied codecs: an unknown source
+// costs a little CPU rather than a silent TV.
+func (h *Hub) audioArgs(id string) []string {
+	a := h.settings().Audio
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	f := h.facts[id]
-	return f == nil || !allAAC(f.Audio)
+	h.mu.Unlock()
+	if a.To == "" || f != nil && copiedAsIs(a, f.Audio) {
+		return []string{"-c:a", "copy"}
+	}
+	return []string{"-c:a", a.To, "-b:a", a.Bitrate, "-ac", strconv.Itoa(a.Channels), "-ar", strconv.Itoa(a.SampleRate)}
 }
 
 // unfit says why a stream that started on started must not move to the source cand, empty when it
 // may or nothing is known of cand. A TV playing direct went silent after a switch from MP2 to AAC.
 func unfit(settings *config.Config, cand, started *SourceFacts) string {
-	sameAudio := settings.Switch.SameAudio && started != nil && started.Audio != ""
+	sameAudio := settings.Audio.SameOnSwitch && started != nil && started.Audio != ""
 	switch {
 	case !cand.listed():
 		return ""
-	case cand.silent() && (settings.Sources.RequireAudio || sameAudio):
+	case cand.silent() && (settings.Audio.Required || sameAudio):
 		return "it has no audio"
-	case sameAudio && deliveredFormat(settings, cand.Audio) != deliveredFormat(settings, started.Audio):
-		return fmt.Sprintf("its audio is %s, the stream started with %s", deliveredFormat(settings, cand.Audio), deliveredFormat(settings, started.Audio))
+	case sameAudio && deliveredFormat(settings.Audio, cand.Audio) != deliveredFormat(settings.Audio, started.Audio):
+		return fmt.Sprintf("its audio is %s, the stream started with %s", deliveredFormat(settings.Audio, cand.Audio), deliveredFormat(settings.Audio, started.Audio))
 	}
 	return ""
 }
