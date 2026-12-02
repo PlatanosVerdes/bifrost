@@ -160,17 +160,17 @@ func (h *Hub) onAir(slug string) (now, next *catalog.Airing) {
 	return h.schedule.At(m3u.Attr(g.Extinf, "tvg-id"), time.Now())
 }
 
-// recentlyFailed is how long a source that failed to open is tried after the others.
-const recentlyFailed = 15 * time.Minute
-
 // The source that last produced video goes first, one that looped lately after the rest and one that
-// failed lately last, so a dead first source does not cost every open its whole wait.
+// failed lately or plays no sound last, so a dead first source does not cost every open its whole wait.
 func (h *Hub) ordered(slug string, ids []string) []string {
+	settings := h.settings()
 	h.mu.Lock()
 	good := h.lastGood[slug]
-	failed, looping := map[string]bool{}, h.loopingLately(ids)
+	failed, looping := map[string]bool{}, h.loopingLately(ids, settings.Sources.FailedLastFor)
 	for _, id := range ids {
-		if f := h.facts[id]; f != nil && f.Outcome == "failed" && time.Since(f.SeenAt) < recentlyFailed {
+		f := h.facts[id]
+		if f != nil && f.Outcome == "failed" && time.Since(f.SeenAt) < settings.Sources.FailedLastFor ||
+			settings.Sources.RequireAudio && f.silent() {
 			failed[id] = true
 		}
 	}
@@ -282,11 +282,11 @@ func (h *Hub) Channels() []ChannelInfo {
 	return out
 }
 
-// loopingLately is the ids that went back to play a stretch again in the last recentlyFailed; h.mu is held.
-func (h *Hub) loopingLately(ids []string) map[string]bool {
+// loopingLately is the ids that went back to play a stretch again within lately; h.mu is held.
+func (h *Hub) loopingLately(ids []string, lately time.Duration) map[string]bool {
 	out := map[string]bool{}
 	for _, id := range ids {
-		if f := h.facts[id]; f != nil && f.Loops > 0 && time.Since(f.LoopedAt) < recentlyFailed {
+		if f := h.facts[id]; f != nil && f.Loops > 0 && time.Since(f.LoopedAt) < lately {
 			out[id] = true
 		}
 	}

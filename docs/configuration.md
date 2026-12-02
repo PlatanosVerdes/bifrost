@@ -1,9 +1,12 @@
 # Configuration
 
+Two places: the environment for what bifrost connects to and where it keeps things, and a YAML file
+for how it behaves (see [Behaviour](#behaviour)), which is reread while it runs.
+
 | Variable | Default | What it is |
 | :--- | :--- | :--- |
+| `CONFIG_FILE` | `/config/bifrost.yml` | The behaviour file. Missing, the defaults apply |
 | `SOURCE_URLS` | required | The channel list: comma-separated routes to it, the first that answers wins. Several lists as JSON, see below |
-| `KEEP_DROPPED` | `72h` | How long a channel or source the list dropped stays in the playlist (see [Rules](rules.md#the-list-drops-what-still-plays)). `0` plays the list exactly as it is, for a list already curated upstream that removes channels on purpose |
 | `ACESERVE_BASE_URL` | `http://aceserve:6878` | The engine's HTTP API |
 | `CHANNEL_BASE_URL` | `http://bifrost:6879/channel/` | How Jellyfin reaches this proxy; written into the M3U |
 | `GUIDE_SOURCE_URL` | empty (no guide) | Full XMLTV guides, comma-separated (plain or `.gz`), cut down together into one `guide.xml`. A channel takes its programmes from the first guide that has its id |
@@ -11,24 +14,31 @@
 | `PUSHGATEWAY_URL` | empty | Where the `acestream_*` metrics go |
 | `OUTPUT_FILE` | `/data/channels_ace.m3u` | Jellyfin's playlist; `guide.xml` is written next to it |
 | `STATE_DIR` | `/state` | Run counters, the cached full guide, `sources.json` (what was last seen of each source, so a restart still tries a lately failed one last; a week unseen is dropped), `remembered.json` (every channel and source the list has carried, see [Rules](rules.md#the-list-drops-what-still-plays)), and `invites.json` (who invited each viewer, which Cloudflare cannot tell) and `join-links.json` (invite links not used yet, by hash), `blocked.json` (sources taken out of a channel from the page) and `thumbs/` (each source's latest thumbnail, a week unseen is deleted) |
-| `SOURCE_WAIT` / `CHANNEL_MAX_WAIT` | `25s` / `90s` | Per source, and in all, before a channel is given up |
-| `MAX_WAIT` | `45s` | How long the `?id=` route (one content id, no fallback) waits for video |
-| `LINGER` | `10s` | How long a stream outlives its last viewer |
 | `BIFROST_NAME` | the hostname | The machine's name, shown on the status page |
-| `SWITCH_BEHIND` | `5s` | How much video the playing source may owe before another source is probed; `0` turns switching off |
-| `PROBE_FOR`, `PROBE_COOLDOWN` | `20s`, `3m` | How long a probed source is measured; the wait between two probes of a channel |
-| `ORPHAN_AFTER` | `15m` | Let go a stream only Jellyfin holds once no Jellyfin session has played it for this long; `0` turns it off. Needs `JELLYFIN_URL` |
-| `SWITCH_MIN_HEADROOM`, `SWITCH_MARGIN` | `1.1`, `0.2` | What a probed source needs to be switched to (see [Moving to a better source](streams.md#moving-to-a-better-source)) |
 | `FFMPEG` | `ffmpeg` | The ffmpeg that remuxes every source so a switch keeps one clock (the image ships a minimal one); `off` relays sources raw |
-| `SLATE` | `on` | The loading and off-air slates played while a channel has no video; `off` plays none: the viewer waits for video or gets a 503. Needs ffmpeg |
-| `MACHINE_SIZE` | `small` | `small` (a Raspberry Pi), `medium` or `large`: every limit that depends on the hardware follows it. How many channels "Check sources" checks at once (1, 2 or 4, one source each), and how far a viewer may fall behind before it is dropped (96, 192 or 384 MB per channel) |
-| `RESOLUTION_SWITCH` | `on` | A starving channel may step down to its lower version (same guide id, name differing only in `720p`/`1080p`) and back up; `off` keeps every channel on its own sources |
-| `STARVING_BELOW` | `1` | A sample is short when the download is under this times the bitrate. Only raised to test switching |
 | `ACCESS_TEAM_DOMAIN` | empty (sharing off) | The Cloudflare Access team in front of bifrost, `<team>.cloudflareaccess.com`. See [Sharing](sharing.md) |
 | `ACCESS_AUD` | empty (sharing off) | This bifrost's Access app's tag: Access app → Overview → Application Audience (AUD) Tag. Tokens for any other app are refused |
 | `ACCESS_JOIN_AUD` | empty (no invite links) | The AUD tag of a second Access app on `<domain>/join/*` that lets anyone sign in. See [Invite links](sharing.md#invite-links) |
 | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | empty (sharing off) | The account that holds the Access app, and an account-owned token with only Access: Apps Read, Access: Policies Read and Access: Groups Edit |
 | `BIFROST_ADMINS` | empty (nobody) | Comma-separated emails that may change who has access from the page. They can also make members admins from the Share dialog (kept in `STATE_DIR/admins.json`); the ones listed here cannot be changed from the page |
+
+## Behaviour
+
+`CONFIG_FILE` holds how bifrost behaves: how long it waits, when it switches sources, how it reads
+channel names. [bifrost.example.yml](bifrost.example.yml) lists every key with its default and what it
+does; a file needs only the keys it changes. Durations are Go durations (`45s`, `3m`, `72h`).
+
+It is reread every 5 s, and an edit applies without a restart, which would cut every playing stream.
+Playing streams keep playing; a new value applies at the next decision: the next probe, the next
+open, the next list read (a changed name rule regroups the channels then). `machine` applies to the
+next viewer and the next check, never to one in flight, and `switch.starving_below` to channels
+opened after the edit.
+
+An edit that does not parse (an unknown key, a duration without its unit, a pattern that does not
+compile or a resolution pattern without exactly one group) is not applied: the config in force stays,
+the log says why, and `/api/status` shows it as `config.error` until the file is fixed. At start, such
+a file stops bifrost. `config.loaded_at` is when the file was last applied, absent while the
+defaults apply.
 
 Jellyfin's tuner points at `/data/channels_ace.m3u` and its XMLTV provider at `/data/guide.xml`
 (as Jellyfin sees those paths).
@@ -66,8 +76,8 @@ that brought the channel. A list none of whose routes answers is read from its l
 | `POST /api/channels/<slug>/source` | `{"id": "<content id>"}`: moves a playing channel to another of its own sources, as a switch does. One switch at a time on the machine; the automatic switch then waits its cooldown. 404 for an id of another channel, 409 when it is not playing or another switch runs, 502 when the source did not start (the stream stays where it was) |
 | `POST`, `DELETE /api/channels/<slug>/blocked/<id>` | Takes a source out of that channel (it disappears from `/api/channels`, the proxy and the resolution ladder) or puts it back, kept in `STATE_DIR/blocked.json`. Per channel: the id stays in any other channel that lists it. 409 for the source playing now or the channel's last one |
 | `GET /api/thumbs/<id>` | A 640-wide JPEG of the source, cut from a keyframe of its own bytes once it has played 20 s, again every 2 minutes while it plays (the Activity tab shows it), one at a time; 404 until it has played or been checked |
-| `POST /api/channels/<slug>/survey` | Opens the channel's sources not seen in the last 5 minutes, except the one playing, one after another for up to 10 s each, for their thumbnail, height, audio and peers. Answers `{"checking": n}` at once; `/api/channels` shows its progress as `survey`. 409 while that channel is being checked or the machine checks as many channels as `MACHINE_SIZE` allows |
-| `GET /api/status` | The last list read and change, the last Jellyfin refresh, what is playing (channel, source, viewers, since, seconds until the engine's first video, the programme on air and the next one, from guide.xml, its `swarm`, and whether it is probing another source, how often it switched and its last switch and probe, see below), the last 20 opens with their outcome, and how Jellyfin is playing each live channel (which user on which device and client, copy or transcode, with Jellyfin's reasons, and its speed against live: ffmpeg's frame rate over the channel's, below 1 it stalls), asked from its /Sessions on each request |
+| `POST /api/channels/<slug>/survey` | Opens the channel's sources not seen in the last 5 minutes, except the one playing, one after another for up to 10 s each, for their thumbnail, height, audio and peers. Answers `{"checking": n}` at once; `/api/channels` shows its progress as `survey`. 409 while that channel is being checked or the machine checks as many channels as `machine` allows |
+| `GET /api/status` | The behaviour file in force (`config`: `file`, `loaded_at`, `error`), the last list read and change, the last Jellyfin refresh, what is playing (channel, source, viewers, since, seconds until the engine's first video, the programme on air and the next one, from guide.xml, its `swarm`, and whether it is probing another source, how often it switched and its last switch and probe, see below), the last 20 opens with their outcome, and how Jellyfin is playing each live channel (which user on which device and client, copy or transcode, with Jellyfin's reasons, and its speed against live: ffmpeg's frame rate over the channel's, below 1 it stalls), asked from its /Sessions on each request |
 | `GET /api/access` | Whether sharing is on, and who is looking (`me`, `admin`). For an admin, also the link to send and the lists of people the Access app lets in, each with its members and whether bifrost may edit it |
 | `POST`, `DELETE /api/access/members` | Add addresses to a list (`{"group", "emails"}`) or take one off (`{"group", "email"}`). Admins only; answers what `GET /api/access` does |
 | `POST`, `DELETE /api/access/links` | Make an invite link for a list (`{"group"}`, answers it once as `created`) or take one back (`{"id"}`). Admins only |

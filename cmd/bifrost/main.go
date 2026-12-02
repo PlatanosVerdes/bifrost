@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"math/rand"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/PlatanosVerdes/bifrost/internal/access"
 	"github.com/PlatanosVerdes/bifrost/internal/catalog"
+	"github.com/PlatanosVerdes/bifrost/internal/config"
 	"github.com/PlatanosVerdes/bifrost/internal/env"
 	"github.com/PlatanosVerdes/bifrost/internal/slate"
 	"github.com/PlatanosVerdes/bifrost/internal/stream"
@@ -24,21 +26,18 @@ var buildVersion = "local"
 
 func main() {
 	cfg := loadConfig()
-	cat := &catalog.Catalog{}
+	settings, err := config.Watch(cfg.configFile)
+	if err != nil {
+		log.Fatalf("Config: %v", err)
+	}
+	go settings.Poll(context.Background(), 5*time.Second)
+	cat := &catalog.Catalog{Settings: settings.Current}
 	sched := &catalog.Schedule{}
 	board := &catalog.Board{}
 
-	policy := stream.DefaultPolicy
-	policy.Behind = env.Duration("SWITCH_BEHIND", policy.Behind)
-	policy.ProbeFor = env.Duration("PROBE_FOR", policy.ProbeFor)
-	policy.Cooldown = env.Duration("PROBE_COOLDOWN", policy.Cooldown)
-	policy.MinHeadroom = env.Float("SWITCH_MIN_HEADROOM", policy.MinHeadroom)
-	policy.Margin = env.Float("SWITCH_MARGIN", policy.Margin)
-	policy.StarvingBelow = env.Float("STARVING_BELOW", policy.StarvingBelow)
 	ffmpeg := findFFmpeg(env.Get("FFMPEG", "ffmpeg"))
 	var offAir, loading *slate.Slate
-	if ffmpeg != "" && env.Get("SLATE", "on") != "off" {
-		var err error
+	if ffmpeg != "" {
 		if offAir, err = slate.New(slate.OffAir); err != nil {
 			log.Fatalf("the embedded slate: %v", err)
 		}
@@ -48,29 +47,23 @@ func main() {
 	}
 	h := stream.NewHub(stream.Config{
 		Engine:      cfg.aceserveBaseURL,
-		MaxWait:     env.Duration("MAX_WAIT", 45*time.Second),
-		Linger:      env.Duration("LINGER", 10*time.Second),
-		SourceWait:  env.Duration("SOURCE_WAIT", 25*time.Second),
-		ChannelWait: env.Duration("CHANNEL_MAX_WAIT", 90*time.Second),
 		JellyfinURL: cfg.list.JellyfinURL,
 		JellyfinKey: cfg.list.JellyfinAPIKey,
-		Policy:      policy,
 		FFmpeg:      ffmpeg,
-		Ladder:      env.Get("RESOLUTION_SWITCH", "on") != "off",
-		Machine:     stream.MachineSize(env.Get("MACHINE_SIZE", "small")),
 		ThumbsDir:   filepath.Join(cfg.list.StateDir, "thumbs"),
 		Slate:       offAir,
 		Loading:     loading,
 		Catalog:     cat,
 		Schedule:    sched,
+		Settings:    settings.Current,
 	})
 	cat.Blocked = catalog.LoadBlocklist(cfg.list.StateDir)
 	factsFile := filepath.Join(cfg.list.StateDir, "sources.json")
 	h.LoadFacts(factsFile)
 	go h.KeepFacts(factsFile, 30*time.Second)
 
-	if after := env.Duration("ORPHAN_AFTER", 15*time.Minute); after > 0 && cfg.list.JellyfinURL != "" {
-		go h.CloseOrphans(time.Minute, after)
+	if cfg.list.JellyfinURL != "" {
+		go h.CloseOrphans(time.Minute)
 	}
 
 	// The guide left by the last run, so the page knows what airs before the first pass cuts a new one.
@@ -92,7 +85,7 @@ func main() {
 
 	log.Printf("bifrost %s: %s -> %s, playlist %s", buildVersion, cfg.listenAddr, cfg.aceserveBaseURL, cfg.list.OutputFile)
 	// No WriteTimeout: a stream answer lasts as long as the broadcast.
-	a := &web.API{Name: env.Get("BIFROST_NAME", hostname()), Version: buildVersion, Hub: h, Catalog: cat, List: board}
+	a := &web.API{Name: env.Get("BIFROST_NAME", hostname()), Version: buildVersion, Hub: h, Catalog: cat, List: board, Config: settings}
 	srv := &http.Server{Addr: cfg.listenAddr, Handler: web.Routes(a, access.New(cfg.access)), ReadHeaderTimeout: 10 * time.Second}
 	log.Fatal(srv.ListenAndServe())
 }
@@ -117,6 +110,7 @@ func hostname() string {
 }
 
 type settings struct {
+	configFile      string
 	listenAddr      string
 	aceserveBaseURL string
 	list            catalog.Config
@@ -139,6 +133,7 @@ func loadConfig() settings {
 	}
 	stateDir := env.Get("STATE_DIR", "/state")
 	return settings{
+		configFile:      env.Get("CONFIG_FILE", "/config/bifrost.yml"),
 		listenAddr:      env.Get("LISTEN_ADDR", ":6879"),
 		aceserveBaseURL: env.Get("ACESERVE_BASE_URL", "http://aceserve:6878"),
 		list: catalog.Config{
@@ -148,7 +143,6 @@ func loadConfig() settings {
 			GuideSourceURL: os.Getenv("GUIDE_SOURCE_URL"),
 			SourceLists:    lists,
 			SourceFile:     file,
-			KeepDropped:    env.Duration("KEEP_DROPPED", catalog.KeepDroppedFor),
 			PushgatewayURL: os.Getenv("PUSHGATEWAY_URL"),
 			JellyfinURL:    env.Must("JELLYFIN_URL"),
 			JellyfinAPIKey: env.Must("JELLYFIN_API_KEY"),

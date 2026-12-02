@@ -8,11 +8,8 @@ import (
 	"time"
 )
 
-// Half the kept sources still played when all were tried; three days spans a weekend's events.
-const KeepDroppedFor = 3 * 24 * time.Hour
-
 // The list prunes channels and sources that still play, so what it drops is kept, in its old place in
-// the playlist, until it fails to open or has been out of the list for keepDroppedFor.
+// the playlist, until it fails to open or has been out of the list for sources.keep_dropped.
 type rememberedChannel struct {
 	Slug   string   `json:"slug"`
 	Name   string   `json:"name"`
@@ -24,16 +21,8 @@ type rememberedChannel struct {
 
 type memory struct {
 	path     string
-	keepFor  time.Duration // keepDroppedFor when zero
 	loaded   bool
 	channels []rememberedChannel // in playlist order
-}
-
-func (m *memory) window() time.Duration {
-	if m.keepFor > 0 {
-		return m.keepFor
-	}
-	return KeepDroppedFor
 }
 
 func (m *memory) load() {
@@ -49,7 +38,7 @@ func (m *memory) load() {
 // keep adds what the list dropped to this pass's channels and remembers the result. failed says
 // whether a source's last open failed; a dropped source that did, or that left the list too long
 // ago, is forgotten.
-func (m *memory) keep(order []string, groups map[string]*Group, failed func(string) bool, now time.Time) []string {
+func (m *memory) keep(order []string, groups map[string]*Group, failed func(string) bool, now time.Time, keepFor time.Duration) []string {
 	m.load()
 	listed := map[string]bool{}
 	for _, slug := range order {
@@ -78,7 +67,7 @@ func (m *memory) keep(order []string, groups map[string]*Group, failed func(stri
 			if !ok {
 				since = now
 			}
-			if !failed(id) && now.Sub(since) < m.window() {
+			if !failed(id) && now.Sub(since) < keepFor {
 				droppedAt[id] = since
 				g.IDs = append(g.IDs, id)
 				if g.Kept == nil {

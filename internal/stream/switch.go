@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"slices"
 	"time"
+
+	"github.com/PlatanosVerdes/bifrost/internal/config"
 )
 
 // A channel's sources do not degrade together (one sat at 0.65-0.95x for minutes while another got
@@ -19,21 +21,15 @@ const (
 	probeOpenWait = 15 * time.Second
 )
 
+// Policy is when a stream looks for another source and which one it moves to.
 type Policy struct {
-	// Video the playing source owes before a probe: it fills fast on a deep starve and slowly on a
-	// source that flaps around the bitrate, which no "starving for so long" ever caught. 0 turns it off.
-	Behind      time.Duration
-	judgeOver   time.Duration // the playing source's average over this is what a candidate must beat
-	ProbeFor    time.Duration // how long a candidate is sampled once it delivers
-	Cooldown    time.Duration // per channel, from the end of one probe to the start of the next
-	MinHeadroom float64       // a candidate that keeps up needs this
-	Margin      float64       // and this much over the playing source
-	// Download under this times the bitrate counts as short. Only lowered or raised to test.
-	StarvingBelow float64
+	config.Switch
+	Ladder config.Ladder
 }
 
-var DefaultPolicy = Policy{Behind: 5 * time.Second, judgeOver: 30 * time.Second, ProbeFor: 20 * time.Second,
-	Cooldown: 3 * time.Minute, MinHeadroom: 1.1, Margin: 0.2, StarvingBelow: 1}
+func policyOf(settings *config.Config) Policy {
+	return Policy{Switch: settings.Switch, Ladder: settings.Ladder}
+}
 
 func (p Policy) probeDue(now time.Time, behind time.Duration, lastProbe time.Time, busy bool, others int) (bool, string) {
 	switch {
@@ -103,7 +99,7 @@ func (p Policy) judge(current, candidate reading, stillStarving bool) (bool, str
 		return false, "the candidate stalled"
 	// A source that flaps around the bitrate "recovers" between its starves; only its average counts,
 	// and one that keeps up on average is left only for clearly more headroom than a step up asks.
-	case !stillStarving && current.Headroom >= p.StarvingBelow && candidate.Headroom < math.Max(stepUpHeadroom, need+p.Margin/2):
+	case !stillStarving && current.Headroom >= p.StarvingBelow && candidate.Headroom < math.Max(p.Ladder.StepUpRatio, need+p.Margin/2):
 		return false, "the playing source recovered"
 	case !stillStarving && current.Headroom >= p.StarvingBelow:
 		return true, fmt.Sprintf("far more headroom, %.2fx against %.2fx", candidate.Headroom, current.Headroom)
@@ -246,26 +242,33 @@ func (s *stream) maybeProbe(w *swarm) {
 	if s.slug == "" {
 		return
 	}
+	settings := s.h.settings()
+	p := policyOf(settings)
 	_, ids := s.h.table.Lookup(s.slug)
 	pool := ids
-	if s.h.ladder {
+	if p.Ladder.Enabled {
 		pool = append(slices.Clone(ids), s.h.table.Lower(s.slug)...)
 	}
 	now := time.Now()
 
 	s.h.mu.Lock()
 	s.mu.Lock()
-	current, switched := s.source, s.lastSwitch
+	current, startedOn, switched := s.source, s.firstSource, s.lastSwitch
 	s.mu.Unlock()
-	stepUp := s.h.ladder && !slices.Contains(ids, current) && w.starvingSince().IsZero() && switched != nil &&
-		now.Sub(switched.At) >= stepUpAfter
-	var due bool
+	stepUp := p.Ladder.Enabled && !slices.Contains(ids, current) && w.starvingSince().IsZero() && switched != nil &&
+		now.Sub(switched.At) >= p.Ladder.StepUpAfter
 	if stepUp {
 		pool = ids
+	}
+	pool = slices.DeleteFunc(slices.Clone(pool), func(id string) bool {
+		return unfit(settings, s.h.facts[id], s.h.facts[startedOn]) != ""
+	})
+	var due bool
+	if stepUp {
 		last := s.h.lastProbe[s.slug]
-		due = s.h.policy.Behind > 0 && s.h.probing == "" && (last.IsZero() || now.Sub(last) >= s.h.policy.Cooldown)
+		due = p.Behind > 0 && s.h.probing == "" && (last.IsZero() || now.Sub(last) >= p.Cooldown) && others(pool, current) > 0
 	} else {
-		due, _ = s.h.policy.probeDue(now, w.behindBy(), s.h.lastProbe[s.slug], s.h.probing != "", others(pool, current))
+		due, _ = p.probeDue(now, w.behindBy(), s.h.lastProbe[s.slug], s.h.probing != "", others(pool, current))
 	}
 	if !due {
 		s.h.mu.Unlock()
@@ -274,7 +277,7 @@ func (s *stream) maybeProbe(w *swarm) {
 	if s.h.probedAt[s.slug] == nil {
 		s.h.probedAt[s.slug] = map[string]time.Time{}
 	}
-	cand := nextCandidate(pool, current, s.h.probedAt[s.slug], s.h.loopingLately(pool))
+	cand := nextCandidate(pool, current, s.h.probedAt[s.slug], s.h.loopingLately(pool, settings.Sources.FailedLastFor))
 	s.h.probing = s.slug
 	s.h.probedAt[s.slug][cand] = now
 	s.h.mu.Unlock()
@@ -287,9 +290,16 @@ func (s *stream) maybeProbe(w *swarm) {
 
 // Nothing here touches the playing source.
 func (s *stream) probe(ctx context.Context, cand, current string, w *swarm, stepUp bool) {
-	p := s.h.policy
+	settings := s.h.settings()
+	p := policyOf(settings)
+	s.mu.Lock()
+	startedOn := s.firstSource
+	s.mu.Unlock()
+	s.h.mu.Lock()
+	learn := s.h.thumbs != nil && (p.SameAudio || settings.Sources.RequireAudio) && !s.h.facts[cand].listed()
+	s.h.mu.Unlock()
 	start := time.Now()
-	before := w.reading(start.Add(-p.judgeOver))
+	before := w.reading(start.Add(-s.h.judgeOver))
 	var after *reading
 	keep := func(reason string) {
 		log.Printf("[proxy] %s kept %s: probe %s %s", s.label, short(current), short(cand), reason)
@@ -312,7 +322,7 @@ func (s *stream) probe(ctx context.Context, cand, current string, w *swarm, step
 			w.behindBy().Round(100*time.Millisecond), before.Headroom, before.Peers)
 	}
 	label := s.label + " [probe " + short(cand) + "]"
-	openBy := start.Add(min(s.h.sourceWait, probeOpenWait))
+	openBy := start.Add(min(settings.Waits.Source, probeOpenWait))
 	// The engine tells players apart by address unless given a pid, and a new download stops a player's
 	// old one: without a pid the probe killed the stream it was meant to rescue.
 	target := fmt.Sprintf("%s/ace/getstream?id=%s&pid=bifrost-probe-%d", s.h.base, cand, s.h.probes.Add(1))
@@ -349,7 +359,11 @@ func (s *stream) probe(ctx context.Context, cand, current string, w *swarm, step
 		return
 	}
 
-	samples, drained, err := s.sampleProbe(up)
+	keepHead := 0
+	if learn {
+		keepHead = thumbBytes
+	}
+	samples, drained, head, err := s.sampleProbe(up, p.ProbeFor, keepHead)
 	if ctx.Err() != nil {
 		return
 	}
@@ -367,14 +381,27 @@ func (s *stream) probe(ctx context.Context, cand, current string, w *swarm, step
 		s.label, short(cand), r.Headroom, r.Peers, r.Samples, short(current), before.Headroom, before.Peers, stillStarving)
 	better, reason := p.judge(before, r, stillStarving)
 	if stepUp {
-		better = r.Samples >= 2 && !r.Stalled && r.Headroom >= stepUpHeadroom
+		better = r.Samples >= 2 && !r.Stalled && r.Headroom >= p.Ladder.StepUpRatio
 		reason = fmt.Sprintf("its own source keeps up at %.2fx", r.Headroom)
 		if !better {
-			reason = fmt.Sprintf("its own source measured %.2fx, needs %.1fx to step back up", r.Headroom, stepUpHeadroom)
+			reason = fmt.Sprintf("its own source measured %.2fx, needs %.1fx to step back up", r.Headroom, p.Ladder.StepUpRatio)
 		}
 	}
 	if !better {
 		keep(reason)
+		return
+	}
+	if learn {
+		height, audio := s.h.thumbs.cutNow(cand, head)
+		if height > 0 {
+			s.h.noteSource(cand, func(f *SourceFacts) { f.Height, f.Audio = height, audio })
+		}
+	}
+	s.h.mu.Lock()
+	why := unfit(settings, s.h.facts[cand], s.h.facts[startedOn])
+	s.h.mu.Unlock()
+	if why != "" {
+		keep(why)
 		return
 	}
 
@@ -393,15 +420,17 @@ func (s *stream) probe(ctx context.Context, cand, current string, w *swarm, step
 	s.probed(probeRecord{At: start, Source: cand, Outcome: "switched", Reason: reason, Current: before, Candidate: after})
 }
 
-// Drains the candidate's video while sampling, so the engine delivers it as it would to a player.
-func (s *stream) sampleProbe(up *upstream) ([]swarmSample, int64, string) {
+// Drains the candidate's video while sampling, so the engine delivers it as it would to a player, and
+// keeps its first keepHead bytes.
+func (s *stream) sampleProbe(up *upstream, probeFor time.Duration, keepHead int) ([]swarmSample, int64, []byte, string) {
 	client := &http.Client{Timeout: 3 * time.Second}
 	ticker := time.NewTicker(s.h.swarmEvery)
 	defer ticker.Stop()
-	end := time.NewTimer(s.h.policy.ProbeFor)
+	end := time.NewTimer(probeFor)
 	defer end.Stop()
 	var samples []swarmSample
 	var drained int64
+	head := make([]byte, 0, keepHead+chunkSize)
 	take := func() {
 		if sample, err := fetchStat(up.ctx, client, up.stat); err == nil {
 			sample.relayed = drained
@@ -412,16 +441,19 @@ func (s *stream) sampleProbe(up *upstream) ([]swarmSample, int64, string) {
 		select {
 		case chunk, open := <-up.chunks:
 			if !open {
-				return nil, 0, "stream ended while measured"
+				return nil, 0, nil, "stream ended while measured"
 			}
 			drained += int64(len(chunk))
+			if len(head) < keepHead {
+				head = append(head, chunk...)
+			}
 		case <-ticker.C:
 			take()
 		case <-end.C:
 			take()
-			return samples, drained, ""
+			return samples, drained, head, ""
 		case <-up.ctx.Done():
-			return nil, 0, "abandoned"
+			return nil, 0, nil, "abandoned"
 		}
 	}
 }

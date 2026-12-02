@@ -5,7 +5,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/PlatanosVerdes/bifrost/internal/access"
 	"github.com/PlatanosVerdes/bifrost/internal/catalog"
@@ -13,7 +12,7 @@ import (
 )
 
 func TestPageAndAPIHeaders(t *testing.T) {
-	a := testAPI(stream.Config{Engine: "http://127.0.0.1:1", MaxWait: time.Second, Linger: time.Millisecond})
+	a := testAPI(stream.Config{Engine: "http://127.0.0.1:1"})
 	mux := Routes(a, access.New(access.Config{}))
 	want := map[string]string{
 		"X-Frame-Options":         "DENY",
@@ -62,9 +61,6 @@ func testAPI(cfg stream.Config) *API {
 	}
 	if cfg.Schedule == nil {
 		cfg.Schedule = &catalog.Schedule{}
-	}
-	if cfg.Policy == (stream.Policy{}) {
-		cfg.Policy = stream.DefaultPolicy
 	}
 	return &API{Hub: stream.NewHub(cfg), Catalog: cfg.Catalog, List: &catalog.Board{}}
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/PlatanosVerdes/bifrost/internal/catalog"
+	"github.com/PlatanosVerdes/bifrost/internal/config"
 	"github.com/PlatanosVerdes/bifrost/internal/httpx"
 )
 
@@ -48,7 +49,8 @@ func newTestProxy(t *testing.T, engine http.Handler, maxWait, linger time.Durati
 	t.Helper()
 	upstream := httptest.NewServer(engine)
 	t.Cleanup(upstream.Close)
-	h := newHub(upstream.URL, maxWait, linger)
+	h := newHub(upstream.URL)
+	h.tune(func(c *config.Config) { c.Waits.Max, c.Waits.Linger = maxWait, linger })
 	proxy := httptest.NewServer(http.HandlerFunc(h.Serve))
 	t.Cleanup(proxy.Close)
 	return proxy
@@ -208,10 +210,10 @@ func newChannelProxy(t *testing.T, engine http.Handler, ids ...string) *httptest
 	t.Helper()
 	upstream := httptest.NewServer(engine)
 	t.Cleanup(upstream.Close)
-	h := newHub(upstream.URL, time.Second, 50*time.Millisecond)
+	h := newHub(upstream.URL)
 	h.table.Set([]string{"channel-a-1080p"}, map[string]*catalog.Group{
 		"channel-a-1080p": {Name: "Channel A 1080p", IDs: ids}})
-	h.sourceWait, h.channelWait = 400*time.Millisecond, 3*time.Second
+	h.tune(shortWaits)
 	proxy := httptest.NewServer(http.HandlerFunc(h.Serve))
 	t.Cleanup(proxy.Close)
 	return proxy
@@ -277,11 +279,11 @@ func newStatusProxy(t *testing.T, engine http.Handler, ids ...string) (*httptest
 	t.Helper()
 	upstream := httptest.NewServer(engine)
 	t.Cleanup(upstream.Close)
-	h := newHub(upstream.URL, time.Second, 50*time.Millisecond)
+	h := newHub(upstream.URL)
 	h.table.Set([]string{"channel-a-1080p"}, map[string]*catalog.Group{
 		"channel-a-1080p": {Name: "Channel A 1080p", IDs: ids,
 			Extinf: `#EXTINF:-1 tvg-id="Channel A HD" tvg-logo="https://x/l.png" group-title="GROUP A",Channel A 1080p`}})
-	h.sourceWait, h.channelWait = 400*time.Millisecond, 3*time.Second
+	h.tune(shortWaits)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
 		body := map[string]any{"streams": h.StreamsNow(), "recent": h.RecentOpens()}
@@ -549,7 +551,7 @@ func TestTwoChannelsPlayAtOnce(t *testing.T) {
 
 // The list loop keeps the channels this names in the playlist even when the list drops them.
 func TestActiveNamesTheChannelsBeingPlayed(t *testing.T) {
-	h := newHub("http://unused", time.Second, time.Second)
+	h := newHub("http://unused")
 	h.streams["channel:channel-plus-d-720p"] = &stream{viewers: map[chan []byte]struct{}{}}
 	h.streams["channel:gone"] = &stream{viewers: map[chan []byte]struct{}{}, done: true}
 	h.streams[twoSources[0]] = &stream{viewers: map[chan []byte]struct{}{}}

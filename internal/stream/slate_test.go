@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/PlatanosVerdes/bifrost/internal/config"
 	"github.com/PlatanosVerdes/bifrost/internal/mpegts"
 	"github.com/PlatanosVerdes/bifrost/internal/slate"
 )
@@ -46,7 +47,7 @@ func TestSlateHandsOverToTheFirstSourceThatDelivers(t *testing.T) {
 	if h.loading, err = slate.New(slate.Loading); err != nil {
 		t.Fatal(err)
 	}
-	h.sourceWait, h.channelWait = 300*time.Millisecond, 300*time.Millisecond
+	h.tune(func(c *config.Config) { c.Waits.Source, c.Waits.Channel = 300*time.Millisecond, 300*time.Millisecond })
 	retry := slate.Retry
 	slate.Retry = 500 * time.Millisecond
 	t.Cleanup(func() { slate.Retry = retry })
@@ -213,7 +214,7 @@ func TestSlateTurnsOffAirBeforeTheSearchGivesUp(t *testing.T) {
 	if h.loading, err = slate.New(slate.Loading); err != nil {
 		t.Fatal(err)
 	}
-	h.sourceWait, h.channelWait = 10*time.Second, 10*time.Second
+	h.tune(func(c *config.Config) { c.Waits.Source, c.Waits.Channel = 10*time.Second, 10*time.Second })
 	after := slate.OffAirAfter
 	slate.OffAirAfter = 500 * time.Millisecond
 	t.Cleanup(func() { slate.OffAirAfter = after })

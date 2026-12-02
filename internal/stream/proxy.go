@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/PlatanosVerdes/bifrost/internal/catalog"
+	"github.com/PlatanosVerdes/bifrost/internal/config"
 	"github.com/PlatanosVerdes/bifrost/internal/mpegts"
 	"github.com/PlatanosVerdes/bifrost/internal/slate"
 )
@@ -29,15 +30,10 @@ const (
 // One upstream per channel, shared: the engine serves one connection per channel, and Jellyfin's codec
 // probe got a 500 and made it transcode blind, at half real time on a Pi 4.
 type Hub struct {
-	base    string
-	maxWait time.Duration
-	linger  time.Duration
-	client  *http.Client
-
-	// channelWait stays below Jellyfin's 100 s timeout.
-	table       *catalog.Catalog
-	sourceWait  time.Duration
-	channelWait time.Duration
+	base     string
+	client   *http.Client
+	settings func() *config.Config // read at each decision, so an edit applies to what plays without a restart
+	table    *catalog.Catalog
 
 	mu       sync.Mutex
 	streams  map[string]*stream
@@ -49,7 +45,7 @@ type Hub struct {
 	schedule                 *catalog.Schedule
 	swarmEvery               time.Duration
 
-	policy        Policy
+	judgeOver     time.Duration                   // the playing source's average over this is what a candidate must beat
 	probing       string                          // the slug probing another source: one probe at a time, Pi-wide
 	lastProbe     map[string]time.Time            // slug -> when its last probe ended
 	probedAt      map[string]map[string]time.Time // slug -> content id -> when it was last probed
@@ -59,14 +55,11 @@ type Hub struct {
 	factsDirty    bool
 	probes        atomic.Int64
 
-	ffmpeg    string // remuxes every source when set; empty relays sources raw
-	thumbs    *thumbs
-	surveys   map[string]*SurveyState // slug -> the check of its sources running now
-	surveyMax int                     // channels checked at once, by MACHINE_SIZE
-	backlog   int                     // chunks a viewer may fall behind, by MACHINE_SIZE
-	slate     *slate.Slate            // played once a channel's sources have all failed; needs ffmpeg
-	loading   *slate.Slate
-	ladder    bool // a starving channel may step down to its lower versions' sources
+	ffmpeg  string // remuxes every source when set; empty relays sources raw
+	thumbs  *thumbs
+	surveys map[string]*SurveyState // slug -> the check of its sources running now
+	slate   *slate.Slate            // played once a channel's sources have all failed; needs ffmpeg
+	loading *slate.Slate
 }
 
 type plan struct {
@@ -99,22 +92,23 @@ type stream struct {
 	opened        time.Time
 	startedAfterS float64
 
-	ctx        context.Context
-	headers    http.Header
-	handover   chan handover
-	probing    string // the content id being probed
-	lastProbe  *probeRecord
-	lastSwitch *switchRecord
-	switches   int
+	ctx         context.Context
+	headers     http.Header
+	handover    chan handover
+	probing     string // the content id being probed
+	firstSource string // the source the viewers' players started on, whose audio a switch keeps
+	lastProbe   *probeRecord
+	lastSwitch  *switchRecord
+	switches    int
 
 	relayed atomic.Int64
 	swarm   *swarm
 }
 
-func newHub(base string, maxWait, linger time.Duration) *Hub {
-	return &Hub{base: base, maxWait: maxWait, linger: linger, table: &catalog.Catalog{},
+func newHub(base string) *Hub {
+	return &Hub{base: base, settings: config.Default, table: &catalog.Catalog{},
 		client: &http.Client{Transport: engineTransport()}, streams: map[string]*stream{}, lastGood: map[string]string{}, status: &statusBoard{},
-		schedule: &catalog.Schedule{}, swarmEvery: 5 * time.Second, surveys: map[string]*SurveyState{}, surveyMax: 1, backlog: machineSizes["small"].ViewerBacklog / chunkSize, policy: DefaultPolicy, lastProbe: map[string]time.Time{},
+		schedule: &catalog.Schedule{}, swarmEvery: 5 * time.Second, surveys: map[string]*SurveyState{}, judgeOver: 30 * time.Second, lastProbe: map[string]time.Time{},
 		probedAt: map[string]map[string]time.Time{}, switches: map[string]int{}, remuxRestarts: map[string]int{},
 		facts: map[string]*SourceFacts{}}
 }
@@ -133,14 +127,16 @@ func (h *Hub) planFor(r *http.Request) (plan, bool) {
 		if len(ids) == 0 {
 			return plan{label: slug}, false
 		}
+		waits := h.settings().Waits
 		return plan{key: "channel:" + slug, label: name, slug: slug, sources: h.ordered(slug, ids),
-			budget: h.channelWait, perSource: h.sourceWait}, true
+			budget: waits.Channel, perSource: waits.Source}, true
 	}
 	id := contentID(r.RequestURI)
 	if id == "" {
 		return plan{label: r.URL.Path}, false
 	}
-	return plan{key: id, label: h.label(id), sources: []string{id}, budget: h.maxWait, perSource: h.maxWait}, true
+	wait := h.settings().Waits.Max
+	return plan{key: id, label: h.label(id), sources: []string{id}, budget: wait, perSource: wait}, true
 }
 
 func (h *Hub) label(id string) string {
@@ -233,7 +229,8 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Hub) join(p plan, r *http.Request) (*stream, chan []byte, bool) {
-	viewer := make(chan []byte, h.backlog)
+	settings := h.settings()
+	viewer := make(chan []byte, settings.Limits().ViewerBacklog/chunkSize)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
@@ -260,7 +257,7 @@ func (h *Hub) join(p plan, r *http.Request) (*stream, chan []byte, bool) {
 	}
 	s := &stream{h: h, id: p.key, label: p.label, slug: p.slug, ready: make(chan struct{}),
 		viewers: map[chan []byte]struct{}{viewer: {}}, cancel: cancel, ctx: ctx, headers: headers,
-		handover: make(chan handover), swarm: &swarm{threshold: h.policy.StarvingBelow}, opened: time.Now()}
+		handover: make(chan handover), swarm: &swarm{threshold: settings.Switch.StarvingBelow}, opened: time.Now()}
 	s.noteDirect(viewer, r)
 	h.streams[p.key] = s
 	go s.run(ctx, p, headers)
@@ -271,7 +268,7 @@ func (h *Hub) join(p plan, r *http.Request) (*stream, chan []byte, bool) {
 func (s *stream) run(ctx context.Context, p plan, headers http.Header) {
 	defer s.finish()
 	start := time.Now()
-	if s.h.slate != nil && s.h.ffmpeg != "" {
+	if s.h.slate != nil && s.h.ffmpeg != "" && s.h.settings().Slate {
 		s.runSlate(ctx, p, headers, start)
 		return
 	}
@@ -351,7 +348,7 @@ func (s *stream) gaveUp(ctx context.Context, start time.Time) {
 func (s *stream) started(src found, start time.Time) {
 	log.Printf("[proxy] %s playing after %.1fs", s.label, tenths(time.Since(start)))
 	s.mu.Lock()
-	s.source, s.playingSince, s.startedAfterS = src.up.id, time.Now(), tenths(time.Since(start))
+	s.source, s.firstSource, s.playingSince, s.startedAfterS = src.up.id, src.up.id, time.Now(), tenths(time.Since(start))
 	s.mu.Unlock()
 	s.h.status.opened(OpenRecord{Channel: s.label, Slug: s.slug, Source: short(src.up.id), At: start, Outcome: "playing", Seconds: s.startedAfterS})
 	go s.h.noteDevice(start, s.label)
@@ -663,7 +660,7 @@ func (in *sourceIn) push(b []byte) []byte {
 func (s *stream) looped(id string, back time.Duration) {
 	now := time.Now()
 	s.h.noteSource(id, func(f *SourceFacts) {
-		if now.Sub(f.LoopedAt) > recentlyFailed {
+		if now.Sub(f.LoopedAt) > s.h.settings().Sources.FailedLastFor {
 			f.Loops = 0
 		}
 		f.Loops++
@@ -752,7 +749,7 @@ func (s *stream) leave(viewer chan []byte) {
 	if len(s.viewers) > 0 || s.done || s.idle != nil {
 		return
 	}
-	s.idle = time.AfterFunc(s.h.linger, func() {
+	s.idle = time.AfterFunc(s.h.settings().Waits.Linger, func() {
 		s.mu.Lock()
 		empty := len(s.viewers) == 0
 		s.mu.Unlock()
@@ -907,31 +904,24 @@ func contentID(requestURI string) string {
 // Config is what main sets up a hub with.
 type Config struct {
 	Engine      string
-	MaxWait     time.Duration
-	Linger      time.Duration
-	SourceWait  time.Duration
-	ChannelWait time.Duration
 	JellyfinURL string
 	JellyfinKey string
-	Policy      Policy
 	FFmpeg      string // empty relays sources raw
-	Ladder      bool
-	Machine     Machine
 	ThumbsDir   string
 	Slate       *slate.Slate // both need ffmpeg; nil plays none
 	Loading     *slate.Slate
 	Catalog     *catalog.Catalog
 	Schedule    *catalog.Schedule
+	Settings    func() *config.Config // nil keeps the defaults
 }
 
 func NewHub(cfg Config) *Hub {
-	h := newHub(cfg.Engine, cfg.MaxWait, cfg.Linger)
+	h := newHub(cfg.Engine)
 	h.table, h.schedule = cfg.Catalog, cfg.Schedule
-	h.sourceWait, h.channelWait = cfg.SourceWait, cfg.ChannelWait
 	h.jellyfinURL, h.jellyfinKey = cfg.JellyfinURL, cfg.JellyfinKey
-	h.policy, h.ffmpeg, h.ladder = cfg.Policy, cfg.FFmpeg, cfg.Ladder
-	if cfg.Machine.Surveys > 0 {
-		h.surveyMax, h.backlog = cfg.Machine.Surveys, cfg.Machine.ViewerBacklog/chunkSize
+	h.ffmpeg = cfg.FFmpeg
+	if cfg.Settings != nil {
+		h.settings = cfg.Settings
 	}
 	h.thumbs = newThumbs(cfg.ThumbsDir, cfg.FFmpeg)
 	h.slate, h.loading = cfg.Slate, cfg.Loading

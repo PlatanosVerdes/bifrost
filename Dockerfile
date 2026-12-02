@@ -1,10 +1,10 @@
-# The module has no requires, so the compile downloads nothing.
 FROM golang:1.26-alpine AS build
 
 WORKDIR /src
 # The tag this image is built from, logged at start so what is deployed is readable from the logs.
 ARG VERSION=local
-COPY go.mod ./
+COPY go.mod go.sum ./
+RUN go mod download
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
 # Static binary: the runtime image has no libc to link against.

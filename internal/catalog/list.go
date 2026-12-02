@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -21,9 +20,6 @@ import (
 	"github.com/PlatanosVerdes/bifrost/internal/httpx"
 	"github.com/PlatanosVerdes/bifrost/internal/m3u"
 )
-
-// qualitySuffix strips resolution and source markers: "Channel+ C 1080p **" -> "Channel+ C".
-var qualitySuffix = regexp.MustCompile(`\s+(?:(?:720p|1080p)\s+)?\*+$`)
 
 const (
 	guideMaxAge     = 24 * time.Hour
@@ -37,13 +33,12 @@ const (
 
 // Config is what the list loop needs from the environment.
 type Config struct {
-	OutputFile     string        // Jellyfin's M3U; guide.xml is written next to it
-	StateDir       string        // run counters and the cached full guide
-	ChannelBaseURL string        // how Jellyfin reaches this proxy: <base><slug>
-	GuideSourceURL string        // full XMLTV guides, comma-separated, cut down to our channels; empty skips it
-	SourceLists    [][]string    // each list's routes, tried in order
-	SourceFile     string        // where sourceLists is read from on every pass, when given as a file
-	KeepDropped    time.Duration // how long what the list dropped is kept; 0 trusts the list as it is
+	OutputFile     string     // Jellyfin's M3U; guide.xml is written next to it
+	StateDir       string     // run counters and the cached full guide
+	ChannelBaseURL string     // how Jellyfin reaches this proxy: <base><slug>
+	GuideSourceURL string     // full XMLTV guides, comma-separated, cut down to our channels; empty skips it
+	SourceLists    [][]string // each list's routes, tried in order
+	SourceFile     string     // where sourceLists is read from on every pass, when given as a file
 	PushgatewayURL string
 	JellyfinURL    string
 	JellyfinAPIKey string
@@ -109,12 +104,10 @@ type state struct {
 }
 
 type channel struct {
-	name    string
-	channel string // base name without quality suffix
-	group   string
-	hash    string
-	extinf  string
-	list    int // which of the configured lists it came from
+	name   string
+	hash   string
+	extinf string
+	list   int // which of the configured lists it came from
 }
 
 func loadState(stateFile string) state {
@@ -191,8 +184,7 @@ func parseAndDedup(combined []byte) ([]channel, string) {
 			}
 			seen[hash] = true
 			name := channelName(extinf)
-			channels = append(channels, channel{name: name, channel: strings.TrimSpace(qualitySuffix.ReplaceAllString(name, "")),
-				group: m3u.Attr(extinf, "group-title"), hash: hash, extinf: extinf})
+			channels = append(channels, channel{name: name, hash: hash, extinf: extinf})
 			extinf = ""
 		}
 	}
@@ -354,12 +346,13 @@ func (l *Lister) Run() {
 	channels, header := mergeLists(lists)
 	log.Printf("Channels: %d unique after dedup", len(channels))
 
-	order, groups := groupChannels(channels)
+	settings := l.Catalog.settings()
+	order, groups := groupChannels(channels, settings)
 	if l.memory == nil {
-		l.memory = &memory{path: filepath.Join(cfg.StateDir, "remembered.json"), keepFor: cfg.KeepDropped}
+		l.memory = &memory{path: filepath.Join(cfg.StateDir, "remembered.json")}
 	}
-	if cfg.KeepDropped > 0 {
-		order = l.memory.keep(order, groups, l.hasFailed, time.Now())
+	if keepFor := settings.Sources.KeepDropped; keepFor > 0 {
+		order = l.memory.keep(order, groups, l.hasFailed, time.Now(), keepFor)
 	}
 	order = l.keepWatched(order, groups)
 

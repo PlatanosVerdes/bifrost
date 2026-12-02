@@ -13,11 +13,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/PlatanosVerdes/bifrost/internal/config"
 	"github.com/PlatanosVerdes/bifrost/internal/mpegts"
 )
 
 func TestProbeIsDueOnceTheSourceIsFarEnoughBehind(t *testing.T) {
-	p := DefaultPolicy
+	p := defaultPolicy()
 	now := time.Date(2026, 10, 20, 21, 30, 0, 0, time.UTC)
 	off := p
 	off.Behind = 0
@@ -46,7 +47,7 @@ func TestProbeIsDueOnceTheSourceIsFarEnoughBehind(t *testing.T) {
 }
 
 func TestJudgeSwitchesOnlyToAClearlyBetterSource(t *testing.T) {
-	p := DefaultPolicy
+	p := defaultPolicy()
 	cur := func(h float64) reading { return reading{Headroom: h, Peers: 20, Samples: 6} }
 	cand := func(h, peers float64) reading { return reading{Headroom: h, Peers: peers, Samples: 3} }
 	for _, c := range []struct {
@@ -306,8 +307,10 @@ func newSwitchingProxy(t *testing.T, engine http.Handler, ids ...string) (*httpt
 	t.Cleanup(func() { swarmMinSpan = span })
 	srv, h := newStatusProxy(t, engine, ids...)
 	h.swarmEvery = 20 * time.Millisecond
-	h.policy = Policy{Behind: 30 * time.Millisecond, judgeOver: 100 * time.Millisecond, ProbeFor: 300 * time.Millisecond, Cooldown: time.Minute,
-		MinHeadroom: 1.1, Margin: 0.2, StarvingBelow: 1}
+	h.judgeOver = 100 * time.Millisecond
+	h.tune(func(c *config.Config) {
+		c.Switch.Behind, c.Switch.ProbeFor, c.Switch.Cooldown = 30*time.Millisecond, 300*time.Millisecond, time.Minute
+	})
 	return srv, h
 }
 

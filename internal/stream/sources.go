@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/PlatanosVerdes/bifrost/internal/config"
 	"github.com/PlatanosVerdes/bifrost/internal/httpx"
 	"github.com/PlatanosVerdes/bifrost/internal/i18n"
 )
@@ -28,6 +29,38 @@ type SourceFacts struct {
 	Loops    int       `json:"loops,omitempty"`   // times it went back to play a stretch again, lately
 	LoopedAt time.Time `json:"looped_at,omitzero"`
 	ThumbAt  time.Time `json:"thumb_at,omitzero"` // filled for the page, never stored
+}
+
+// listed says whether ffmpeg has listed the source's streams yet.
+func (f *SourceFacts) listed() bool {
+	return f != nil && (f.Height > 0 || f.Audio != "")
+}
+
+func (f *SourceFacts) silent() bool {
+	return f != nil && f.Height > 0 && f.Audio == ""
+}
+
+// audioFormat is what a player decodes from a source, its first audio track without the language:
+// "AAC stereo" of "AAC stereo (spa), MP2 stereo (eng)".
+func audioFormat(audio string) string {
+	first, _, _ := strings.Cut(audio, ", ")
+	format, _, _ := strings.Cut(first, " (")
+	return format
+}
+
+// unfit says why a stream that started on started must not move to the source cand, empty when it
+// may or nothing is known of cand. A TV playing direct went silent after a switch from MP2 to AAC.
+func unfit(settings *config.Config, cand, started *SourceFacts) string {
+	sameAudio := settings.Switch.SameAudio && started != nil && started.Audio != ""
+	switch {
+	case !cand.listed():
+		return ""
+	case cand.silent() && (settings.Sources.RequireAudio || sameAudio):
+		return "it has no audio"
+	case sameAudio && audioFormat(cand.Audio) != audioFormat(started.Audio):
+		return fmt.Sprintf("its audio is %s, the stream started with %s", audioFormat(cand.Audio), audioFormat(started.Audio))
+	}
+	return ""
 }
 
 func (h *Hub) noteSource(id string, change func(*SourceFacts)) {
@@ -222,7 +255,7 @@ func (h *Hub) ServePick(w http.ResponseWriter, r *http.Request) {
 	log.Printf("[proxy] %s source %d (%s) picked on the page", s.label, n, short(body.ID))
 	failed := i18n.T(r, "Source %d did not start", n)
 	start := time.Now()
-	openBy := start.Add(min(h.sourceWait, probeOpenWait))
+	openBy := start.Add(min(h.settings().Waits.Source, probeOpenWait))
 	label := s.label + " [pick " + short(body.ID) + "]"
 	target := fmt.Sprintf("%s/ace/getstream?id=%s&pid=bifrost-probe-%d", h.base, body.ID, h.probes.Add(1))
 	resp, session, ok := openEngine(s.ctx, h.client, target, s.headers, label, openBy)

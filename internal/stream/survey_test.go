@@ -16,7 +16,7 @@ const (
 )
 
 func TestSurveySkipsFreshSourcesAndRunsOneAtATime(t *testing.T) {
-	h := newHub("http://127.0.0.1:1", 0, 0)
+	h := newHub("http://127.0.0.1:1")
 	h.thumbs = &thumbs{dir: t.TempDir(), ffmpeg: "false", taken: map[string]time.Time{idA: time.Now()}, tried: map[string]time.Time{}}
 	h.table.Set([]string{"one"}, map[string]*catalog.Group{"one": {Name: "One", IDs: []string{idA, idB}}})
 	h.facts[idA] = &SourceFacts{ID: idA, SeenAt: time.Now()}
