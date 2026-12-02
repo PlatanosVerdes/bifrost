@@ -25,9 +25,17 @@ const (
 )
 
 // Loglevel info gives the stream listing the page shows; the rest of stderr is probing-decoder noise.
-var remuxArgs = []string{"-hide_banner", "-nostdin", "-nostats", "-loglevel", "info",
-	"-probesize", "2000000", "-analyzeduration", "2000000", "-f", "mpegts", "-i", "pipe:0",
-	"-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-muxdelay", "0", "-muxpreload", "0", "-f", "mpegts", "pipe:1"}
+func remuxArgs(toAAC bool) []string {
+	audio := []string{"-c:a", "copy"}
+	if toAAC {
+		audio = []string{"-c:a", "aac", "-b:a", "128k", "-ac", "2", "-ar", "48000"}
+	}
+	args := []string{"-hide_banner", "-nostdin", "-nostats", "-loglevel", "info",
+		"-probesize", "2000000", "-analyzeduration", "2000000", "-f", "mpegts", "-i", "pipe:0",
+		"-map", "0:v:0", "-map", "0:a?", "-c:v", "copy"}
+	args = append(args, audio...)
+	return append(args, "-muxdelay", "0", "-muxpreload", "0", "-f", "mpegts", "pipe:1")
+}
 
 type remux struct {
 	fullSince time.Time // when the relay last found the queue full; zero while it has room
@@ -38,9 +46,9 @@ type remux struct {
 	delivered bool // set by the relay once it has played something from this run
 }
 
-func startRemux(parent context.Context, bin, label string, onInfo func(height int, audio string)) (*remux, error) {
+func startRemux(parent context.Context, bin, label string, toAAC bool, onInfo func(height int, audio string)) (*remux, error) {
 	ctx, cancel := context.WithCancel(parent)
-	cmd := exec.CommandContext(ctx, bin, remuxArgs...)
+	cmd := exec.CommandContext(ctx, bin, remuxArgs(toAAC)...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		cancel()
