@@ -33,11 +33,13 @@ func TestUnfitKeepsTheAudioTheStreamStartedWith(t *testing.T) {
 	mp2 := &SourceFacts{Height: 1080, Audio: "MP2 stereo (spa)"}
 	aac := &SourceFacts{Height: 720, Audio: "AAC stereo (spa)"}
 	silent := &SourceFacts{Height: 1080}
+	toAAC := config.Default()
 	defaults := config.Default()
+	defaults.Sources.AudioToAAC = false
 	lenient := config.Default()
-	lenient.Switch.SameAudio, lenient.Sources.RequireAudio = false, false
+	lenient.Switch.SameAudio, lenient.Sources.RequireAudio, lenient.Sources.AudioToAAC = false, false, false
 	onlySame := config.Default()
-	onlySame.Sources.RequireAudio = false
+	onlySame.Sources.RequireAudio, onlySame.Sources.AudioToAAC = false, false
 	for _, c := range []struct {
 		name          string
 		settings      *config.Config
@@ -57,6 +59,9 @@ func TestUnfitKeepsTheAudioTheStreamStartedWith(t *testing.T) {
 		{"silent candidate, only same audio, start unknown", onlySame, silent, nil, ""},
 		{"another codec, rules off", lenient, aac, mp2, ""},
 		{"silent candidate, rules off", lenient, silent, mp2, ""},
+		{"re-encoded, another codec", toAAC, aac, mp2, ""},
+		{"re-encoded, AAC 5.1 is copied", toAAC, &SourceFacts{Height: 1080, Audio: "AAC 5.1"}, mp2, "its audio is AAC 5.1, the stream started with AAC stereo"},
+		{"re-encoded, silent candidate", toAAC, silent, mp2, "it has no audio"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -103,6 +108,7 @@ func TestASwitchKeepsTheAudioTheStreamStartedWith(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			engine := newSourceEngine(map[string]int{slowSource: 100, fastSource: 4000})
 			srv, h := newSwitchingProxy(t, engine, slowSource, fastSource)
+			h.tune(func(s *config.Config) { s.Sources.AudioToAAC = false })
 			h.noteSource(slowSource, func(f *SourceFacts) { f.Height, f.Audio = 1080, "MP2 stereo (spa)" })
 			h.noteSource(fastSource, func(f *SourceFacts) { f.Height, f.Audio = 1080, c.candidate })
 
@@ -136,6 +142,7 @@ func TestAProbeLearnsTheCandidatesAudioBeforeSwitching(t *testing.T) {
 	engine.burst = len(media)
 	srv, h := newSwitchingProxy(t, engine, slowSource, fastSource)
 	h.thumbs = newThumbs(t.TempDir(), bin)
+	h.tune(func(s *config.Config) { s.Sources.AudioToAAC = false })
 	h.noteSource(slowSource, func(f *SourceFacts) { f.Height, f.Audio = 1080, "AAC stereo (spa)" })
 
 	markers := watch(t, srv.URL+"/channel/channel-a-1080p", 3*time.Second, func(string) bool { return false })
@@ -152,5 +159,24 @@ func TestAProbeLearnsTheCandidatesAudioBeforeSwitching(t *testing.T) {
 	}
 	if f := h.sourcesOf([]string{fastSource})[0]; f.Height != 360 || f.Audio != "MP2 stereo" {
 		t.Errorf("the candidate's facts %+v, want its listing", f)
+	}
+}
+
+func TestAllAACCopiesOnlyPlainAAC(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		audio string
+		want  bool
+	}{
+		{"AAC stereo (spa)", true},
+		{"AAC stereo (spa), AAC 5.1 (eng)", true},
+		{"AAC stereo (spa), MP2 stereo (eng)", false},
+		{"MP2 stereo", false},
+		{"AAC_LATM stereo", false},
+		{"", false},
+	} {
+		if got := allAAC(c.audio); got != c.want {
+			t.Errorf("allAAC(%q) = %v, want %v", c.audio, got, c.want)
+		}
 	}
 }

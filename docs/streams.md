@@ -91,6 +91,11 @@ better source of its channel, under rules meant never to leave them with nothing
   has listed yet is listed from the bytes its probe read, once it measures better, and refused if
   it differs. A source with video and no audio track is never switched to (`sources.require_audio`),
   and is tried last when a channel opens. Picking a source on the page skips both checks.
+- **One codec from the slate on.** The TV sets its audio decoder on the slate, which is AAC, so an
+  MP2 source after it played silent even with no switch. With `sources.audio_to_aac` the remux
+  re-encodes any audio that is not all AAC to AAC stereo 48 kHz (about 8% of one Pi core per
+  playing channel) and copies AAC as is; a source whose audio is not known yet is re-encoded.
+  `same_audio` then compares what the TV gets, not what the source sends.
 - **A probe that fails changes nothing.** One that never opens, sends no video, ends, or is not
   better is closed, and the reason is logged and kept in the stream's `last_probe`.
 

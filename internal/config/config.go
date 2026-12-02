@@ -70,6 +70,7 @@ type Switch struct {
 type Sources struct {
 	FailedLastFor time.Duration `yaml:"failed_last_for"`
 	RequireAudio  bool          `yaml:"require_audio"`
+	AudioToAAC    bool          `yaml:"audio_to_aac"`
 	KeepDropped   time.Duration `yaml:"keep_dropped"`
 }
 
@@ -100,7 +101,7 @@ var defaults = func() *Config {
 		Waits:   Waits{Max: 45 * time.Second, Source: 25 * time.Second, Channel: 90 * time.Second, Linger: 10 * time.Second},
 		Switch: Switch{Behind: 5 * time.Second, ProbeFor: 20 * time.Second, Cooldown: 3 * time.Minute,
 			MinHeadroom: 1.1, Margin: 0.2, StarvingBelow: 1, SameAudio: true},
-		Sources:     Sources{FailedLastFor: 15 * time.Minute, RequireAudio: true, KeepDropped: 72 * time.Hour},
+		Sources:     Sources{FailedLastFor: 15 * time.Minute, RequireAudio: true, AudioToAAC: true, KeepDropped: 72 * time.Hour},
 		Slate:       true,
 		OrphanAfter: 15 * time.Minute,
 	}

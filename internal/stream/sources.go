@@ -48,6 +48,39 @@ func audioFormat(audio string) string {
 	return format
 }
 
+// allAAC says whether every audio track of a listing is plain AAC, which the remux then copies as is.
+func allAAC(audio string) bool {
+	if audio == "" {
+		return false
+	}
+	for _, track := range strings.Split(audio, ", ") {
+		if !strings.HasPrefix(track, "AAC ") {
+			return false
+		}
+	}
+	return true
+}
+
+// deliveredFormat is the audio a player gets from a source once the remux has passed it on.
+func deliveredFormat(settings *config.Config, audio string) string {
+	if settings.Sources.AudioToAAC && !allAAC(audio) {
+		return "AAC stereo"
+	}
+	return audioFormat(audio)
+}
+
+// reencodesAudio is true unless the source is known to carry only AAC: an unknown source costs a
+// little CPU rather than a silent TV.
+func (h *Hub) reencodesAudio(id string) bool {
+	if !h.settings().Sources.AudioToAAC {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	f := h.facts[id]
+	return f == nil || !allAAC(f.Audio)
+}
+
 // unfit says why a stream that started on started must not move to the source cand, empty when it
 // may or nothing is known of cand. A TV playing direct went silent after a switch from MP2 to AAC.
 func unfit(settings *config.Config, cand, started *SourceFacts) string {
@@ -57,8 +90,8 @@ func unfit(settings *config.Config, cand, started *SourceFacts) string {
 		return ""
 	case cand.silent() && (settings.Sources.RequireAudio || sameAudio):
 		return "it has no audio"
-	case sameAudio && audioFormat(cand.Audio) != audioFormat(started.Audio):
-		return fmt.Sprintf("its audio is %s, the stream started with %s", audioFormat(cand.Audio), audioFormat(started.Audio))
+	case sameAudio && deliveredFormat(settings, cand.Audio) != deliveredFormat(settings, started.Audio):
+		return fmt.Sprintf("its audio is %s, the stream started with %s", deliveredFormat(settings, cand.Audio), deliveredFormat(settings, started.Audio))
 	}
 	return ""
 }
