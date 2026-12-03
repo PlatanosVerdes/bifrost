@@ -51,10 +51,10 @@ var (
 	nonAlnum      = regexp.MustCompile(`[^\p{L}\p{N}]+`)
 )
 
-// normName is what a playlist name and a guide name share when they mean the same channel: case,
+// NormName is what a playlist name and a guide name share when they mean the same channel: case,
 // quality tags, punctuation and source markers go, "+" reads "plus", "TV3" reads "TV 3". Loose also
 // drops a country prefix ("DE | Rally TV") and bracketed notes, for when the strict form finds nothing.
-func normName(s string, loose bool) string {
+func NormName(s string, loose bool) string {
 	if loose {
 		s = countryPrefix.ReplaceAllString(s, "")
 		s = bracketed.ReplaceAllString(s, " ")
@@ -108,7 +108,7 @@ func LoadIndex(files []string) (*Index, error) {
 				}
 				for _, n := range append(ch.Names, strings.ReplaceAll(ch.ID, ".", " ")) {
 					for tier, names := range []map[string][]string{strict, loose} {
-						if k := normName(n, tier == 1); k != "" && !slices.Contains(names[k], ch.ID) {
+						if k := NormName(n, tier == 1); k != "" && !slices.Contains(names[k], ch.ID) {
 							names[k] = append(names[k], ch.ID)
 						}
 					}
@@ -128,7 +128,7 @@ func (idx *Index) Match(name string) string {
 		return ""
 	}
 	for tier, guides := range [][]map[string][]string{idx.strict, idx.loose} {
-		k := normName(name, tier == 1)
+		k := NormName(name, tier == 1)
 		if k == "" {
 			continue
 		}

@@ -26,6 +26,7 @@ type Config struct {
 	Switch      Switch        `yaml:"switch"`
 	Sources     Sources       `yaml:"sources"`
 	Audio       Audio         `yaml:"audio"`
+	Catalogue   Catalogue     `yaml:"catalogue"`
 	Slate       bool          `yaml:"slate"`
 	Buffer      time.Duration `yaml:"buffer"`
 	OrphanAfter time.Duration `yaml:"orphan_after"`
@@ -74,6 +75,11 @@ type Switch struct {
 type Sources struct {
 	FailedLastFor time.Duration `yaml:"failed_last_for"`
 	KeepDropped   time.Duration `yaml:"keep_dropped"`
+}
+
+type Catalogue struct {
+	Enabled bool          `yaml:"enabled"`
+	Refresh time.Duration `yaml:"refresh"`
 }
 
 type Audio struct {
@@ -158,6 +164,7 @@ var defaults = func() *Config {
 		Sources: Sources{FailedLastFor: 15 * time.Minute, KeepDropped: 72 * time.Hour},
 		Audio: Audio{Copy: []string{"aac"}, To: "aac", Channels: 2, SampleRate: 48000, Bitrate: "128k",
 			SameOnSwitch: true, Required: true},
+		Catalogue:   Catalogue{Enabled: true, Refresh: 5 * time.Minute},
 		Slate:       true,
 		Buffer:      15 * time.Second,
 		OrphanAfter: 15 * time.Minute,
@@ -220,6 +227,7 @@ func (c *Config) validate() error {
 		{"switch.starving_below", c.Switch.StarvingBelow, true},
 		{"sources.failed_last_for", float64(c.Sources.FailedLastFor), false},
 		{"sources.keep_dropped", float64(c.Sources.KeepDropped), false},
+		{"catalogue.refresh", float64(c.Catalogue.Refresh), true},
 		{"orphan_after", float64(c.OrphanAfter), false},
 		{"buffer", float64(c.Buffer), false},
 	} {

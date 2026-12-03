@@ -113,6 +113,9 @@ const progress = (done, total) => `--done: ${Math.min(100, Math.round((100 * (do
 const noPicture = svg`<svg class="none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4M4 4l16 16"/></svg>`;
 // Went back to play a stretch again in the last 15 minutes, as bifrost ranks it.
 const looping = (x) => x.loops > 0 && Date.now() - Date.parse(x.looped_at) < 15 * 60 * 1000;
+const offAir = (x) => x.live === false;
+const percent = (share) => Math.round(share * 100);
+const dead = (x) => x.outcome === "failed" || offAir(x);
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const thumbSrc = (id, at) => `api/thumbs/${id}?t=${Date.parse(at)}`;
 // A toast hides by itself, but not while the pointer or focus is on it, so its action stays reachable.
@@ -311,21 +314,24 @@ class SourcePicker extends LitElement {
   ranked() {
     const c = this.channel;
     return (c.sources?.length ? c.sources : c.ids.map((id) => ({ id }))).map((x, i) => ({ ...x, n: i + 1 }))
-      .sort((a, b) => (a.outcome === "failed") - (b.outcome === "failed") || looping(a) - looping(b) || (b.headroom ?? -1) - (a.headroom ?? -1));
+      .sort((a, b) => offAir(a) - offAir(b) || (a.outcome === "failed") - (b.outcome === "failed") || looping(a) - looping(b) ||
+        (b.headroom ?? -1) - (a.headroom ?? -1) || (b.availability ?? 0) - (a.availability ?? 0));
   }
 
   facts(x) {
     const kept = x.kept ? html`<span class="muted">${t("Not in the list")}</span>` : "";
-    if (!x.seen_at && x.headroom == null) return [kept, html`<span class="muted">${t("Not tried yet")}</span>`].filter(Boolean);
+    const air = offAir(x) ? html`<span class="muted" title=${t("The engine does not list it among its live broadcasts, so it is tried last")}>${t("No broadcast")}</span>`
+      : x.availability ? html`<span class="muted" title=${t("The engine lists it live, {p}% available", { p: percent(x.availability) })}>${percent(x.availability)}%</span>` : "";
+    if (!x.seen_at && x.headroom == null) return [kept, air, html`<span class="muted">${t("Not tried yet")}</span>`].filter(Boolean);
     const tone = x.headroom == null ? "" : swarmTone({ headroom: x.headroom }) || "quick";
     const loops = looping(x) ? html`<span class="warn" title=${t("It went back to play a stretch again; bifrost drops the repeat and tries this source after the rest")}>${plural(x.loops, "{n} loop", "{n} loops")}</span>` : "";
-    const bits = [kept, x.outcome === "failed" ? html`<span class="bad">${t("Failed")}</span>` : "", loops, x.headroom != null ? html`<span class=${tone}>${x.headroom.toFixed(2)}x</span>` : "",
+    const bits = [kept, air, x.outcome === "failed" ? html`<span class="bad">${t("Failed")}</span>` : "", loops, x.headroom != null ? html`<span class=${tone}>${x.headroom.toFixed(2)}x</span>` : "",
       x.height ? `${x.height}p` : "", x.audio, x.peers != null ? plural(x.peers, "{n} peer", "{n} peers") : "", hhmm(x.seen_at)].filter(Boolean);
     return bits.map((b) => html`<span>${b}</span>`);
   }
 
   quick() {
-    const pick = this.pick, next = this.ranked().find((x) => x.id !== this.channel.playing.source && x.outcome !== "failed");
+    const pick = this.pick, next = this.ranked().find((x) => x.id !== this.channel.playing.source && !dead(x));
     if (pick?.id && !pick.error) return html`<span class="muted">${t("Switching…")}</span>`;
     if (pick?.error) return html`<span class="bad">${pick.error}</span>`;
     if (pick?.done) return html`<span class="muted">${t("Switched to Source {n}", { n: pick.done })}</span>`;
@@ -345,9 +351,9 @@ class SourcePicker extends LitElement {
       <div class="sheet" tabindex="-1" autofocus><button class="x" aria-label=${t("Close")} @click=${(e) => e.target.closest("dialog").close()}>✕</button><h3>${c.name}</h3><div class="head"><p>${live ? t("Pick a source for this channel. Everyone watching it switches too.") : t("Not playing now: a source can be picked while it plays.")}</p>${this.surveyNote()}</div>
         <ul class="panel">${this.ranked().map((x, i) => {
           const on = x.id === c.playing?.source, mine = pick?.id === x.id, edit = this.edit?.id === x.id ? this.edit : null;
-          return html`<li class="line ${on ? "on" : ""} ${x.outcome === "failed" ? "dead" : ""}" data-id=${x.id}>
+          return html`<li class="line ${on ? "on" : ""} ${dead(x) && !on ? "dead" : ""}" data-id=${x.id}>
             ${this.thumb(x, on, c.survey?.current === x.id)}
-            <span class="name"><b>${t("Source {n}", { n: x.n })}</b><span class="id" title=${x.id}>${x.id.slice(0, 8)}</span>${i === 0 && x.headroom != null && x.outcome !== "failed" ? html`<span class="tag">${t("Best")}</span>` : nothing}${mine && pick.error ? html` <span class="bad">${pick.error}</span>` : nothing}${edit?.error ? html` <span class="bad">${edit.error}</span>` : nothing}</span>
+            <span class="name"><b>${t("Source {n}", { n: x.n })}</b><span class="id" title=${x.id}>${x.id.slice(0, 8)}</span>${i === 0 && x.headroom != null && !dead(x) ? html`<span class="tag">${t("Best")}</span>` : nothing}${mine && pick.error ? html` <span class="bad">${pick.error}</span>` : nothing}${edit?.error ? html` <span class="bad">${edit.error}</span>` : nothing}</span>
             <span class="acts">${!on && live ? html`<button class="play" title=${t("Play source {n}", { n: x.n })} aria-label=${mine && pending ? t("Switching…") : t("Play source {n}", { n: x.n })} ?disabled=${pending} @click=${() => this.choose(x)}>${mine && pending ? spinner : playIcon}</button>` : nothing}</span>
             <span class="info">${this.facts(x)}</span>
             ${on ? nothing : html`<button class="remove" title=${t("Remove from this channel")} aria-label=${t("Remove source {n} from this channel", { n: x.n })} ?disabled=${pending || edit || c.ids.length < 2} @click=${() => this.block(x, true)}>${trash}</button>`}</li>`;

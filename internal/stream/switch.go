@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/PlatanosVerdes/bifrost/internal/config"
+	"github.com/PlatanosVerdes/bifrost/internal/onair"
 )
 
 // A channel's sources do not degrade together (one sat at 0.65-0.95x for minutes while another got
@@ -115,10 +116,10 @@ func (p Policy) judge(current, candidate reading, stillStarving bool) (bool, str
 		math.Max(need, p.MinHeadroom))
 }
 
-// nextCandidate picks the source to probe: one never probed, in the list's order, else the one
-// probed longest ago. A source that loops lately is probed only when every other one does too.
-func nextCandidate(ids []string, current string, probedAt map[string]time.Time, looping map[string]bool) string {
-	if rest := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return looping[id] }); others(rest, current) > 0 {
+// nextCandidate picks the source to probe: one never probed, in the pool's order, else the one
+// probed longest ago. A source to avoid (looping lately, off air) is probed only when every other one is too.
+func nextCandidate(ids []string, current string, probedAt map[string]time.Time, avoid map[string]bool) string {
+	if rest := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return avoid[id] }); others(rest, current) > 0 {
 		ids = rest
 	}
 	best := ""
@@ -245,10 +246,14 @@ func (s *stream) maybeProbe(w *swarm) {
 	settings := s.h.settings()
 	p := policyOf(settings)
 	_, ids := s.h.table.Lookup(s.slug)
-	pool := ids
+	var lower []string
 	if p.Ladder.Enabled {
-		pool = append(slices.Clone(ids), s.h.table.Lower(s.slug)...)
+		lower = s.h.table.Lower(s.slug)
 	}
+	air := s.h.airing(slices.Concat(ids, lower))
+	// Sorted apart, so a channel's own sources stay ahead of its lower versions.
+	ids = byAiring(ids, air)
+	pool := slices.Concat(ids, byAiring(lower, air))
 	now := time.Now()
 
 	s.h.mu.Lock()
@@ -277,7 +282,13 @@ func (s *stream) maybeProbe(w *swarm) {
 	if s.h.probedAt[s.slug] == nil {
 		s.h.probedAt[s.slug] = map[string]time.Time{}
 	}
-	cand := nextCandidate(pool, current, s.h.probedAt[s.slug], s.h.loopingLately(pool, settings.Sources.FailedLastFor))
+	avoid := s.h.loopingLately(pool, settings.Sources.FailedLastFor)
+	for _, id := range pool {
+		if air[id].Verdict == onair.Off {
+			avoid[id] = true
+		}
+	}
+	cand := nextCandidate(pool, current, s.h.probedAt[s.slug], avoid)
 	s.h.probing = s.slug
 	s.h.probedAt[s.slug][cand] = now
 	s.h.mu.Unlock()
