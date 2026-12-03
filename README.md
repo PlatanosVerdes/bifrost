@@ -27,7 +27,8 @@ Jellyfin ──> bifrost (proxy) /channel/<slug> ──> aceserve /ace/getstream
   `ffmpeg -c copy` and shares one engine session among everyone watching. When the playing source
   starves it switches to a better source of the same channel, and may step down to the channel's
   lower-resolution version and back up, telling the TV through Jellyfin. While nothing delivers it
-  plays a loading slate, then an off-air slate.
+  plays a loading slate, then an off-air slate. Video the swarm sends faster than live is kept as a
+  lead and played at 1x, so its short holes never reach the TV.
 - **The status page** shows what is playing and how well, lets you pick a channel's source, and can
   be shared through Cloudflare Access.
 - **Metrics** go to a Pushgateway for Grafana.
@@ -73,7 +74,7 @@ Several lists add up their sources per channel; see [Configuration](docs/configu
 | | |
 | :--- | :--- |
 | [Configuration](docs/configuration.md) | Every setting, the HTTP routes and the metrics |
-| [Streams](docs/streams.md) | Swarm health, moving to a better source, resolution step-down, the slates, streams nobody watches |
+| [Streams](docs/streams.md) | Swarm health, moving to a better source, resolution step-down, the slates, the buffer, streams nobody watches |
 | [Sharing](docs/sharing.md) | The page behind Cloudflare Access, and invite links |
 | [Slates](internal/slate/render/README.md) | How the two embedded slates are made and rebuilt |
 | [Rules that must stay](docs/rules.md) | Things that look odd and were each learnt by breaking them. Read before changing the proxy |

@@ -307,13 +307,12 @@ func (t *tsRebaser) rewrite(p []byte) {
 	} else {
 		p[3] = p[3]&0xf0 | (next-1)&0xf
 	}
+	if pcr, ok := mpegts.PCR(p); ok {
+		mpegts.WritePCR(p[6:12], mpegts.Wrap(pcr+t.offset))
+	}
 	payload := 4
 	if afc&2 != 0 {
-		alen := int(p[4])
-		if alen > 0 && 5+alen <= mpegts.PacketSize && p[5]&0x10 != 0 && alen >= 7 {
-			mpegts.WritePCR(p[6:12], mpegts.Wrap(mpegts.ReadPCR(p[6:12])+t.offset))
-		}
-		payload = 5 + alen
+		payload = 5 + int(p[4])
 	}
 	if afc&1 == 0 || p[1]&0x40 == 0 || payload+14 > mpegts.PacketSize {
 		return

@@ -31,8 +31,8 @@ does; a file needs only the keys it changes. Durations are Go durations (`45s`, 
 It is reread every 5 s, and an edit applies without a restart, which would cut every playing stream.
 Playing streams keep playing; a new value applies at the next decision: the next probe, the next
 open, the next list read (a changed name rule regroups the channels then). `machine` applies to the
-next viewer and the next check, never to one in flight, and `switch.starving_below` to channels
-opened after the edit.
+next viewer and the next check, never to one in flight, and `switch.starving_below` and `buffer` to
+channels opened after the edit.
 
 An edit that does not parse (an unknown key, a duration without its unit, a pattern that does not
 compile or a resolution pattern without exactly one group) is not applied: the config in force stays,
@@ -77,7 +77,7 @@ that brought the channel. A list none of whose routes answers is read from its l
 | `POST`, `DELETE /api/channels/<slug>/blocked/<id>` | Takes a source out of that channel (it disappears from `/api/channels`, the proxy and the resolution ladder) or puts it back, kept in `STATE_DIR/blocked.json`. Per channel: the id stays in any other channel that lists it. 409 for the source playing now or the channel's last one |
 | `GET /api/thumbs/<id>` | A 640-wide JPEG of the source, cut from a keyframe of its own bytes once it has played 20 s, again every 2 minutes while it plays (the Activity tab shows it), one at a time; 404 until it has played or been checked |
 | `POST /api/channels/<slug>/survey` | Opens the channel's sources not seen in the last 5 minutes, except the one playing, one after another for up to 10 s each, for their thumbnail, height, audio and peers. Answers `{"checking": n}` at once; `/api/channels` shows its progress as `survey`. 409 while that channel is being checked or the machine checks as many channels as `machine` allows |
-| `GET /api/status` | The behaviour file in force (`config`: `file`, `loaded_at`, `error`), the last list read and change, the last Jellyfin refresh, what is playing (channel, source, viewers, since, seconds until the engine's first video, the programme on air and the next one, from guide.xml, its `swarm`, and whether it is probing another source, how often it switched and its last switch and probe, see below), the last 20 opens with their outcome, and how Jellyfin is playing each live channel (which user on which device and client, copy or transcode, with Jellyfin's reasons, and its speed against live: ffmpeg's frame rate over the channel's, below 1 it stalls), asked from its /Sessions on each request |
+| `GET /api/status` | The behaviour file in force (`config`: `file`, `loaded_at`, `error`), the last list read and change, the last Jellyfin refresh, what is playing (channel, source, viewers, since, seconds until the engine's first video, the programme on air and the next one, from guide.xml, its `swarm`, the lead it keeps against the swarm's holes (`buffer_s`, see [Streams](streams.md#keeping-a-lead)), and whether it is probing another source, how often it switched and its last switch and probe, see below), the last 20 opens with their outcome, and how Jellyfin is playing each live channel (which user on which device and client, copy or transcode, with Jellyfin's reasons, and its speed against live: ffmpeg's frame rate over the channel's, below 1 it stalls), asked from its /Sessions on each request |
 | `GET /api/access` | Whether sharing is on, and who is looking (`me`, `admin`). For an admin, also the link to send and the lists of people the Access app lets in, each with its members and whether bifrost may edit it |
 | `POST`, `DELETE /api/access/members` | Add addresses to a list (`{"group", "emails"}`) or take one off (`{"group", "email"}`). Admins only; answers what `GET /api/access` does |
 | `POST`, `DELETE /api/access/links` | Make an invite link for a list (`{"group"}`, answers it once as `created`) or take one back (`{"id"}`). Admins only |
@@ -101,5 +101,5 @@ PUTs do not wipe each other:
   names of the service this replaced, so existing dashboards and alerts keep working.
 - `acestream_streams`, every 5 s for the playing channels, labelled `channel="<slug>"`:
   `acestream_stream_viewers`, `_peers`, `_download_bytes_per_second`, `_upload_bytes_per_second`,
-  `_bitrate_bytes_per_second`, `_headroom`, `_starving`, and the counters `_stalls_total`,
+  `_bitrate_bytes_per_second`, `_headroom`, `_starving`, `_buffer_seconds`, and the counters `_stalls_total`,
   `_source_switches_total` and `_remux_restarts_total`. See [Streams](streams.md#the-swarm).

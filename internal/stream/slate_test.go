@@ -47,7 +47,9 @@ func TestSlateHandsOverToTheFirstSourceThatDelivers(t *testing.T) {
 	if h.loading, err = slate.New(slate.Loading); err != nil {
 		t.Fatal(err)
 	}
-	h.tune(func(c *config.Config) { c.Waits.Source, c.Waits.Channel = 300*time.Millisecond, 300*time.Millisecond })
+	h.tune(func(c *config.Config) {
+		c.Waits.Source, c.Waits.Channel, c.Buffer = 300*time.Millisecond, 300*time.Millisecond, 0
+	})
 	retry := slate.Retry
 	slate.Retry = 500 * time.Millisecond
 	t.Cleanup(func() { slate.Retry = retry })

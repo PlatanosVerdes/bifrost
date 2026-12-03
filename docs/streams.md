@@ -31,7 +31,7 @@ The page shows it in KB/s next to the channel (`12 peers · 850/820 KB/s`), red 
 log says when a channel starts and stops starving. The same numbers are pushed per channel slug
 under their own job, `acestream_streams`, so the list loop's PUT and this one do not wipe each
 other: `acestream_stream_viewers`, `_peers`, `_download_bytes_per_second`,
-`_upload_bytes_per_second`, `_bitrate_bytes_per_second`, `_headroom`, `_starving`,
+`_upload_bytes_per_second`, `_bitrate_bytes_per_second`, `_headroom`, `_starving`, `_buffer_seconds`,
 `_stalls_total`, `_source_switches_total` and `_remux_restarts_total` (since bifrost started), all
 labelled `channel="<slug>"`. A dashboard that filters on
 `job="acestream_updater"` has to take in `acestream_streams` too to see them. A channel nobody
@@ -143,6 +143,42 @@ hung TV. bifrost keeps trying the sources every 30 s while anyone watches. The f
 deliver video is remuxed next to the slate and takes over through the same handover as a switch, so
 the stream never restarts. Both slates are embedded MPEG-TS played at their own pace, at no CPU cost;
 see [internal/slate/render/README.md](../internal/slate/render/README.md) to rebuild them.
+
+## Keeping a lead
+
+A source that keeps up on average still leaves holes: its swarm starves for a few seconds every few
+minutes, and every 30–60 s the engine goes back 1–6 s to send video again, which bifrost drops so the
+TV does not see it twice, and nothing new comes while it resends. Relayed as it came, the TV played
+right at the live edge and showed every hole as a stutter.
+
+A channel opens exactly as before: the first video goes out the moment it exists. What changes is what
+comes faster than live. The engine sends a burst when a stream opens, another when it catches up after
+a starve, and a switched-to source can be ahead; bifrost keeps that video as a lead, up to `buffer`
+(15 s), and sends it at the pace of the video's own clock (its PCR), 1x. A hole then drains the lead
+instead of the picture. Past `buffer`, the oldest goes out early; with no lead left, video goes out as
+it arrives, and no wait is ever added to rebuild one.
+
+bifrost holds the lead rather than passing the burst on: pushed as fast as the socket takes it, it
+would land in Jellyfin and the TV, whose players may jump to the live edge of what they have (an HLS
+player starts a few segments from the end) and throw it away.
+
+- **The start is not held back.** The first 2 s of a source's opening go out at once, as the slate's
+  lead does, so the player has a whole GOP to start on; only the rest of the burst is paced.
+- **The lead is only what the swarm gives.** A swarm that sends at exactly 1x builds none: at 1.05x
+  it grows by 0.05 s each second, 15 s in five minutes. Most of it comes from bursts.
+- **Switches happen at the live edge.** A switch or a remux restart joins the held video where it
+  ends; the viewers reach it when the lead has played.
+- **Every viewer has the same lead.** A second viewer joins what is being sent to the first.
+- **Nothing held is lost.** When the playing source ends, what is held is sent at once.
+- **Memory, not CPU.** The lead is shared by every viewer of the channel: 11 MB for 15 s at 6 Mbit/s,
+  75 MB at 40 Mbit/s. A channel never holds more than `machine`'s viewer backlog (96 MB on small) and
+  lets the oldest go early past it, and a buffer that would not fit at 40 Mbit/s is refused (over 20 s
+  on small). The cost is reading each packet's clock: no ffmpeg of its own.
+- **Needs the slate** (`slate: true` and ffmpeg). `0s` relays the video as it comes. A change applies
+  to channels opened after it.
+
+Each playing stream in `/api/status` carries `buffer_s`, the lead its viewers have now: it rises on a
+burst and dips on a hole. The metric is `acestream_stream_buffer_seconds`.
 
 ## Streams nobody watches
 

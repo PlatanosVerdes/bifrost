@@ -102,6 +102,7 @@ type stream struct {
 	switches    int
 
 	relayed atomic.Int64
+	held    atomic.Int64 // the lead the viewers have against holes, a time.Duration
 	swarm   *swarm
 }
 
@@ -365,6 +366,8 @@ func (s *stream) runSlate(ctx context.Context, p plan, headers http.Header, star
 	s.mu.Unlock()
 	close(s.ready)
 	log.Printf("[proxy] %s playing the slate while it looks for video", s.label)
+	settings := s.h.settings()
+	buffer, limit := settings.Buffer, settings.Limits().ViewerBacklog
 	reb := newRebaser()
 	player := &slate.Player{Slate: s.h.loading, Lead: slate.Lead}
 	if player.Slate == nil {
@@ -468,8 +471,7 @@ func (s *stream) runSlate(ctx context.Context, p plan, headers http.Header, star
 			next.timer.Stop()
 			next.mux.delivered = true
 			s.started(*src, start)
-			s.broadcast(reb.splice(next.held))
-			s.relayFrom(ctx, src.up, start, next.align, reb, next.mux)
+			s.relayFrom(ctx, src.up, start, next.align, reb, next.mux, newPacer(buffer, limit), reb.splice(next.held))
 			return
 		case <-next.expired():
 			fail("its remux delivered nothing in " + remuxStartWait.String())
@@ -492,20 +494,40 @@ func (c *cutover) feedFrom(src *found) <-chan []byte {
 
 // relay serves viewers from up until a probe hands over a better source, then closes the old session.
 func (s *stream) relay(ctx context.Context, up *upstream, start time.Time) {
-	s.relayFrom(ctx, up, start, s.sourceIn(up.id, false), newRebaser(), s.remux(ctx, up))
+	s.relayFrom(ctx, up, start, s.sourceIn(up.id, false), newRebaser(), s.remux(ctx, up), nil, nil)
 }
 
-func (s *stream) relayFrom(ctx context.Context, up *upstream, start time.Time, align *sourceIn, reb *tsRebaser, mux *remux) {
+// first is the run's opening, already spliced; a pacer keeps what comes faster than live as the lead.
+func (s *stream) relayFrom(ctx context.Context, up *upstream, start time.Time, align *sourceIn, reb *tsRebaser, mux *remux,
+	pace *pacer, first []byte) {
 	var next *cutover
 	grab := s.h.thumbs.grab(up.id)
 	stuck := time.NewTicker(time.Second)
 	defer stuck.Stop()
+	send := s.broadcast
+	var paced <-chan time.Time
+	if pace != nil {
+		send = pace.push
+		tick := time.NewTicker(paceTick)
+		defer tick.Stop()
+		paced = tick.C
+	}
+	if len(first) > 0 {
+		send(first)
+	}
+	if pace != nil {
+		s.release(pace, time.Now())
+	}
 	for {
 		select {
+		case now := <-paced:
+			s.release(pace, now)
 		case chunk, open := <-mux.feed(up.chunks):
 			if !open {
 				if ctx.Err() == nil {
 					log.Printf("[proxy] %s engine stream ended after %s: %v", s.label, time.Since(start).Round(time.Second), up.err)
+					// The viewers still get what was held; their players close once they have played it.
+					pace.drain(s.broadcast)
 				}
 				up.cancel()
 				mux.stop()
@@ -519,7 +541,7 @@ func (s *stream) relayFrom(ctx context.Context, up *upstream, start time.Time, a
 			s.relayed.Add(int64(len(out)))
 			grab.push(out)
 			if mux == nil {
-				s.broadcast(out)
+				send(out)
 			} else {
 				mux.write(out)
 			}
@@ -550,11 +572,11 @@ func (s *stream) relayFrom(ctx context.Context, up *upstream, start time.Time, a
 			}
 			mux.delivered = true
 			if reb.restart == nil {
-				s.broadcast(reb.push(out))
+				send(reb.push(out))
 				continue
 			}
 			if reb.restart = append(reb.restart, out...); reb.ready(reb.restart) {
-				s.broadcast(reb.splice(reb.restart))
+				send(reb.splice(reb.restart))
 				reb.restart = nil
 			}
 		case h := <-s.handover:
@@ -591,7 +613,7 @@ func (s *stream) relayFrom(ctx context.Context, up *upstream, start time.Time, a
 			up, align, mux = next.h.up, next.align, next.mux
 			grab = s.h.thumbs.grab(up.id)
 			mux.delivered, reb.restart = true, nil
-			s.broadcast(reb.splice(next.held))
+			send(reb.splice(next.held))
 			next = nil
 		case <-next.expired():
 			next.abandon("its remux delivered nothing in " + remuxStartWait.String())
@@ -603,6 +625,11 @@ func (s *stream) relayFrom(ctx context.Context, up *upstream, start time.Time, a
 			return
 		}
 	}
+}
+
+func (s *stream) release(pace *pacer, now time.Time) {
+	pace.release(now, s.broadcast)
+	s.held.Store(int64(pace.held()))
 }
 
 // Returns nil when ffmpeg is off or does not start, and the source is relayed raw.
@@ -648,7 +675,7 @@ func (s *stream) sourceIn(id string, dropLead bool) *sourceIn {
 func (in *sourceIn) push(b []byte) []byte {
 	out, back := in.fwd.Push(in.align.Push(b))
 	if back > 0 {
-		went := time.Duration(back) * time.Second / 90000
+		went := mpegts.Duration(back)
 		log.Printf("[proxy] %s %s went back %s to play it again, dropped until it is past what was sent", in.s.label, short(in.id), went.Round(100*time.Millisecond))
 		in.s.looped(in.id, went)
 	}
