@@ -27,8 +27,8 @@ Jellyfin ──> bifrost (proxy) /channel/<slug> ──> aceserve /ace/getstream
   `ffmpeg -c copy` and shares one engine session among everyone watching. When the playing source
   starves it switches to a better source of the same channel, and may step down to the channel's
   lower-resolution version and back up, telling the TV through Jellyfin. While nothing delivers it
-  plays a loading slate, then an off-air slate. The TV plays a few seconds behind the live edge, so
-  the swarm's short holes never reach it.
+  plays a loading slate, then an off-air slate. Video the swarm sends faster than live is kept as a
+  lead and played at 1x, so its short holes never reach the TV.
 - **The status page** shows what is playing and how well, lets you pick a channel's source, and can
   be shared through Cloudflare Access.
 - **Metrics** go to a Pushgateway for Grafana.

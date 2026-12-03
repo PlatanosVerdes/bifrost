@@ -102,7 +102,7 @@ type stream struct {
 	switches    int
 
 	relayed atomic.Int64
-	held    atomic.Int64 // how far behind the live edge the viewers play, a time.Duration
+	held    atomic.Int64 // the lead the viewers have against holes, a time.Duration
 	swarm   *swarm
 }
 
@@ -398,36 +398,16 @@ func (s *stream) runSlate(ctx context.Context, p plan, headers http.Header, star
 	var retry <-chan time.Time
 	var next *cutover
 	var src *found
-	var gather *gathered
 	gaveUp := false
 	fail := func(reason string) {
 		log.Printf("[proxy] %s %s, back to the slate", s.label, reason)
 		next.timer.Stop()
 		next.mux.stop()
 		src.up.cancel()
-		next, src, gather, retry = nil, nil, nil, time.After(slate.Retry)
-		s.held.Store(0)
+		next, src, retry = nil, nil, time.After(slate.Retry)
 		if time.Now().After(offAirBy) {
 			showOffAir()
 		}
-	}
-	play := func() {
-		next.mux.delivered = true
-		s.started(*src, start)
-		pace := newPacer(buffer, limit)
-		send := s.broadcast
-		if pace != nil {
-			send = pace.push
-		}
-		for i, b := range gather.chunks {
-			if i == 0 {
-				send(reb.splice(b))
-			} else {
-				send(reb.push(b))
-			}
-		}
-		gather = nil
-		s.relayFrom(ctx, src.up, start, next.align, reb, next.mux, pace)
 	}
 	for {
 		select {
@@ -485,27 +465,13 @@ func (s *stream) runSlate(ctx context.Context, p plan, headers http.Header, star
 				fail("its remux ended before it delivered")
 				continue
 			}
-			if gather == nil {
-				if next.held = append(next.held, out...); !reb.ready(next.held) {
-					continue
-				}
-				out, next.held = next.held, nil
-				next.timer.Stop()
-				gather = &gathered{deadline: time.After(buffer + remuxStartWait)}
-				if buffer > 0 {
-					log.Printf("[proxy] %s has video after %s, keeping the slate until it holds %s of it", s.label,
-						time.Since(start).Round(time.Second), buffer)
-				}
-			}
-			if gather.add(out); !gather.covers(buffer, limit) {
-				s.held.Store(int64(gather.span()))
+			if next.held = append(next.held, out...); !reb.ready(next.held) {
 				continue
 			}
-			play()
-			return
-		case <-gather.expired():
-			log.Printf("[proxy] %s gathered %.1fs of %s in time, playing it", s.label, gather.span().Seconds(), buffer)
-			play()
+			next.timer.Stop()
+			next.mux.delivered = true
+			s.started(*src, start)
+			s.relayFrom(ctx, src.up, start, next.align, reb, next.mux, newPacer(buffer, limit), reb.splice(next.held))
 			return
 		case <-next.expired():
 			fail("its remux delivered nothing in " + remuxStartWait.String())
@@ -528,10 +494,12 @@ func (c *cutover) feedFrom(src *found) <-chan []byte {
 
 // relay serves viewers from up until a probe hands over a better source, then closes the old session.
 func (s *stream) relay(ctx context.Context, up *upstream, start time.Time) {
-	s.relayFrom(ctx, up, start, s.sourceIn(up.id, false), newRebaser(), s.remux(ctx, up), nil)
+	s.relayFrom(ctx, up, start, s.sourceIn(up.id, false), newRebaser(), s.remux(ctx, up), nil, nil)
 }
 
-func (s *stream) relayFrom(ctx context.Context, up *upstream, start time.Time, align *sourceIn, reb *tsRebaser, mux *remux, pace *pacer) {
+// first is the run's opening, already spliced; a pacer keeps what comes faster than live as the lead.
+func (s *stream) relayFrom(ctx context.Context, up *upstream, start time.Time, align *sourceIn, reb *tsRebaser, mux *remux,
+	pace *pacer, first []byte) {
 	var next *cutover
 	grab := s.h.thumbs.grab(up.id)
 	stuck := time.NewTicker(time.Second)
@@ -543,6 +511,11 @@ func (s *stream) relayFrom(ctx context.Context, up *upstream, start time.Time, a
 		tick := time.NewTicker(paceTick)
 		defer tick.Stop()
 		paced = tick.C
+	}
+	if len(first) > 0 {
+		send(first)
+	}
+	if pace != nil {
 		s.release(pace, time.Now())
 	}
 	for {

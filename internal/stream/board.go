@@ -42,7 +42,7 @@ type StreamStatus struct {
 	ProbingSource string        `json:"probing_source,omitempty"`
 	Switches      int           `json:"switches"`
 	Waiting       bool          `json:"waiting,omitempty"` // on the slate, no source has delivered yet
-	BufferS       float64       `json:"buffer_s"`          // how far behind the live edge the viewers play
+	BufferS       float64       `json:"buffer_s"`          // the lead the viewers have against the swarm's holes
 	LastSwitch    *switchRecord `json:"last_switch,omitempty"`
 	LastProbe     *probeRecord  `json:"last_probe,omitempty"`
 
