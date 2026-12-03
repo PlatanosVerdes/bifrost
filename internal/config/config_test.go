@@ -70,6 +70,9 @@ func TestParseReadsOverTheDefaults(t *testing.T) {
 			c.Audio.Copy, c.Audio.To, c.Audio.Channels = []string{"ac3", "aac"}, "ac3", 6
 		}},
 		{"audio copied as it comes", "audio:\n  to: \"\"\n", func(c *Config) { c.Audio.To = "" }},
+		{"no buffer", "buffer: 0s\n", func(c *Config) { c.Buffer = 0 }},
+		{"the most a small machine holds", "buffer: 20s\n", func(c *Config) { c.Buffer = 20 * time.Second }},
+		{"a longer buffer on a bigger machine", "machine: large\nbuffer: 1m\n", func(c *Config) { c.Machine, c.Buffer = "large", time.Minute }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -107,6 +110,9 @@ func TestParseRefusesWhatWouldSilentlyDoNothing(t *testing.T) {
 		{"an odd sample rate", "audio:\n  sample_rate: 22050\n", "audio.sample_rate"},
 		{"a bitrate without its unit", "audio:\n  bitrate: 128\n", "audio.bitrate"},
 		{"the old key", "switch:\n  same_audio: true\n", "same_audio"},
+		{"a negative buffer", "buffer: -1s\n", "buffer: must not be negative"},
+		{"a buffer the machine cannot hold", "buffer: 30s\n", "more than machine small holds"},
+		{"a buffer without its unit", "buffer: 15\n", "`15` into time.Duration"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

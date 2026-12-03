@@ -75,7 +75,7 @@ func New(b []byte) (*Slate, error) {
 	if ticks <= 0 {
 		return nil, errors.New("no duration")
 	}
-	return &Slate{loop: b, head: head, Ticks: ticks, duration: time.Duration(ticks) * time.Second / 90000}, nil
+	return &Slate{loop: b, head: head, Ticks: ticks, duration: mpegts.Duration(ticks)}, nil
 }
 
 type Player struct {

@@ -27,6 +27,7 @@ type Config struct {
 	Sources     Sources       `yaml:"sources"`
 	Audio       Audio         `yaml:"audio"`
 	Slate       bool          `yaml:"slate"`
+	Buffer      time.Duration `yaml:"buffer"`
 	OrphanAfter time.Duration `yaml:"orphan_after"`
 }
 
@@ -158,6 +159,7 @@ var defaults = func() *Config {
 		Audio: Audio{Copy: []string{"aac"}, To: "aac", Channels: 2, SampleRate: 48000, Bitrate: "128k",
 			SameOnSwitch: true, Required: true},
 		Slate:       true,
+		Buffer:      15 * time.Second,
 		OrphanAfter: 15 * time.Minute,
 	}
 	if err := c.validate(); err != nil {
@@ -219,13 +221,21 @@ func (c *Config) validate() error {
 		{"sources.failed_last_for", float64(c.Sources.FailedLastFor), false},
 		{"sources.keep_dropped", float64(c.Sources.KeepDropped), false},
 		{"orphan_after", float64(c.OrphanAfter), false},
+		{"buffer", float64(c.Buffer), false},
 	} {
 		if err := checkSign(v.key, v.value, v.positive); err != nil {
 			return err
 		}
 	}
+	if held, backlog := c.Buffer.Seconds()*highBitrate, c.Limits().ViewerBacklog; held > float64(backlog) {
+		return fmt.Errorf("buffer: %s of a 40 Mbit/s stream is %d MB, more than machine %s holds per channel (%d MB)",
+			c.Buffer, int(held)>>20, c.Machine, backlog>>20)
+	}
 	return nil
 }
+
+// Bytes per second of the richest streams seen, which a buffer must still fit in a channel's backlog.
+const highBitrate = 40e6 / 8
 
 func checkSign(key string, value float64, positive bool) error {
 	switch {

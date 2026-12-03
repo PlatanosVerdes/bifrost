@@ -42,6 +42,7 @@ type StreamStatus struct {
 	ProbingSource string        `json:"probing_source,omitempty"`
 	Switches      int           `json:"switches"`
 	Waiting       bool          `json:"waiting,omitempty"` // on the slate, no source has delivered yet
+	BufferS       float64       `json:"buffer_s"`          // how far behind the live edge the viewers play
 	LastSwitch    *switchRecord `json:"last_switch,omitempty"`
 	LastProbe     *probeRecord  `json:"last_probe,omitempty"`
 
@@ -143,7 +144,7 @@ func (h *Hub) StreamsNow() []StreamStatus {
 			out = append(out, StreamStatus{Channel: s.label, Slug: s.slug, Source: s.source, Waiting: s.source == "",
 				Viewers: len(s.viewers), External: len(s.direct), ThumbAt: h.thumbs.at(s.source), Since: s.playingSince, StartedAfterS: s.startedAfterS, Swarm: s.swarm.status(),
 				Probing: s.probing != "", ProbingSource: s.probing, Switches: s.switches, LastSwitch: s.lastSwitch,
-				LastProbe: s.lastProbe, channelSwitches: switches[s.slug], remuxRestarts: restarts[s.slug]})
+				LastProbe: s.lastProbe, BufferS: tenths(time.Duration(s.held.Load())), channelSwitches: switches[s.slug], remuxRestarts: restarts[s.slug]})
 			out[len(out)-1].Now, out[len(out)-1].Next = h.onAir(s.slug)
 		}
 		s.mu.Unlock()

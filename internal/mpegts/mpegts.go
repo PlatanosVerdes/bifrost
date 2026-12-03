@@ -1,6 +1,8 @@
 // Package mpegts reads and rewrites MPEG-TS packets: sync, PES timestamps, PCR and PSI sections.
 package mpegts
 
+import "time"
+
 const (
 	PacketSize = 188
 	SyncByte   = 0x47
@@ -188,6 +190,17 @@ func WriteTS(b []byte, ts int64) {
 	b[4] = byte(ts<<1)&0xfe | 1
 }
 
+// PCR is the packet's program clock base, if it carries one.
+func PCR(p []byte) (int64, bool) {
+	if p[0] != SyncByte || p[3]&0x20 == 0 {
+		return 0, false
+	}
+	if alen := int(p[4]); alen < 7 || 5+alen > PacketSize || p[5]&0x10 == 0 {
+		return 0, false
+	}
+	return ReadPCR(p[6:12]), true
+}
+
 // The 27 MHz extension is left as it is.
 func ReadPCR(b []byte) int64 {
 	return int64(b[0])<<25 | int64(b[1])<<17 | int64(b[2])<<9 | int64(b[3])<<1 | int64(b[4]>>7)
@@ -199,6 +212,16 @@ func WritePCR(b []byte, base int64) {
 	b[2] = byte(base >> 9)
 	b[3] = byte(base >> 1)
 	b[4] = b[4]&0x7f | byte(base&1)<<7
+}
+
+// Duration is how long ticks of the 90 kHz clock last.
+func Duration(ticks int64) time.Duration {
+	return time.Duration(ticks) * time.Second / 90000
+}
+
+// Ticks is d on the 90 kHz clock, rounded down.
+func Ticks(d time.Duration) int64 {
+	return int64(d * 90000 / time.Second)
 }
 
 func Wrap(ts int64) int64 {

@@ -357,6 +357,8 @@ func swarmMetrics(streams []StreamStatus) []byte {
 		func(_ StreamStatus, w *swarmStatus) float64 { return float64(w.Stalls) })
 	metric("acestream_stream_source_switches_total", "counter", "Times the channel moved its viewers to a better source since bifrost started",
 		func(st StreamStatus, _ *swarmStatus) float64 { return float64(st.channelSwitches) })
+	metric("acestream_stream_buffer_seconds", "gauge", "How far behind the live edge the viewers play, which the swarm's holes eat into",
+		func(st StreamStatus, _ *swarmStatus) float64 { return st.BufferS })
 	metric("acestream_stream_remux_restarts_total", "counter", "Times the channel's ffmpeg remux was restarted, stuck or ended under a playing source, since bifrost started",
 		func(st StreamStatus, _ *swarmStatus) float64 { return float64(st.remuxRestarts) })
 	return buf.Bytes()

@@ -184,6 +184,7 @@ type sourceEngine struct {
 	players map[string]context.CancelFunc
 	media   map[string][]byte // real TS to play for an id, once, instead of marker packets
 	burst   int               // bytes of media sent at once first, like the engine's opening buffer
+	pace    *livePace         // sends media at its own pace, as a live swarm does, instead of flat out
 }
 
 func newSourceEngine(down map[string]int) *sourceEngine {
@@ -258,11 +259,15 @@ func (e *sourceEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				w.(http.Flusher).Flush()
+				wait := 2 * time.Millisecond
+				if e.pace != nil {
+					wait = e.pace.until(rest[:n])
+				}
 				rest = rest[n:]
 				select {
 				case <-ctx.Done():
 					return
-				case <-time.After(2 * time.Millisecond):
+				case <-time.After(wait):
 				}
 			}
 			<-ctx.Done()

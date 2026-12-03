@@ -44,4 +44,5 @@ audio:
   required: true         # a source with video and no audio track is tried last and never switched to
 
 slate: true          # the loading and off-air slates while a channel has no video; needs ffmpeg
+buffer: 15s          # how far behind live the TV plays, so short holes in the swarm never reach it; a channel opens this much later; needs the slate, 0s plays live
 orphan_after: 15m    # let go a stream only Jellyfin holds once no Jellyfin session has played it this long; 0 never

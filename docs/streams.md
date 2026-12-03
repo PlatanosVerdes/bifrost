@@ -31,7 +31,7 @@ The page shows it in KB/s next to the channel (`12 peers · 850/820 KB/s`), red 
 log says when a channel starts and stops starving. The same numbers are pushed per channel slug
 under their own job, `acestream_streams`, so the list loop's PUT and this one do not wipe each
 other: `acestream_stream_viewers`, `_peers`, `_download_bytes_per_second`,
-`_upload_bytes_per_second`, `_bitrate_bytes_per_second`, `_headroom`, `_starving`,
+`_upload_bytes_per_second`, `_bitrate_bytes_per_second`, `_headroom`, `_starving`, `_buffer_seconds`,
 `_stalls_total`, `_source_switches_total` and `_remux_restarts_total` (since bifrost started), all
 labelled `channel="<slug>"`. A dashboard that filters on
 `job="acestream_updater"` has to take in `acestream_streams` too to see them. A channel nobody
@@ -140,9 +140,47 @@ while the sources are first tried, then the off-air slate ("Waiting for the broa
 no video, or sooner if every source has already failed. The 30 s do not wait for the search: a channel
 with many dead sources can take minutes to try them all, and the loading slate that long reads as a
 hung TV. bifrost keeps trying the sources every 30 s while anyone watches. The first one to
-deliver video is remuxed next to the slate and takes over through the same handover as a switch, so
-the stream never restarts. Both slates are embedded MPEG-TS played at their own pace, at no CPU cost;
+deliver video is remuxed next to the slate and takes over through the same handover as a switch, once
+it holds `buffer` of video (see [below](#playing-behind-the-live-edge)), so the stream never restarts.
+Both slates are embedded MPEG-TS played at their own pace, at no CPU cost;
 see [internal/slate/render/README.md](../internal/slate/render/README.md) to rebuild them.
+
+## Playing behind the live edge
+
+A source that keeps up on average still leaves holes: its swarm starves for a few seconds every few
+minutes, and every 30–60 s the engine goes back 1–6 s to send video again, which bifrost drops so the TV
+does not see it twice, and nothing new comes while it resends. Relayed as it came, the TV played right at the live
+edge and showed every hole as a stutter.
+
+So a channel plays `buffer` (15 s) behind the live edge. When it opens, the loading slate stays on
+until the first source has delivered that much video, measured on the video's own clock (its PCR),
+not in bytes or wall time, and the viewers start from the oldest of it. From then on bifrost sends
+the video at the pace of that clock and keeps the rest: a hole drains the lead instead of the
+picture, and video arriving faster than 1x, as the engine's does after a starve, fills it again, up
+to `buffer`. Once the lead has run out, the next video plays as it comes, without a burst to catch up.
+
+bifrost holds the lead rather than sending it all at once: pushed as fast as the socket takes it, it
+would land in Jellyfin and the TV, whose players may jump to the live edge of what they have (an HLS
+player starts a few segments from the end) and throw it away. Paced, Jellyfin and the TV see a live
+stream as before, only later.
+
+- **Switches happen at the live edge.** A switch or a remux restart joins the held video where it
+  ends; the viewers reach it `buffer` later.
+- **Every viewer has the same lead.** A second viewer joins what is being sent to the first.
+- **The open still ends.** A source that does not gather the buffer within `buffer` + 15 s plays with
+  what it has. `waits.channel` counts only until the first video, behind the slate, so Jellyfin waits
+  no longer for its first bytes.
+- **Nothing held is lost.** When the playing source ends, what is held is sent at once.
+- **Memory, not CPU.** The held video is shared by every viewer of the channel: 11 MB for 15 s at
+  6 Mbit/s, 75 MB at 40 Mbit/s. A channel never holds more than `machine`'s viewer backlog (96 MB on
+  small) and lets the oldest go early past it, and a buffer that would not fit at 40 Mbit/s is refused
+  (over 20 s on small). The cost is reading each packet's clock: no ffmpeg of its own.
+- **Needs the slate** (`slate: true` and ffmpeg). `0s` relays the video as it comes, as before. A
+  change applies to channels opened after it.
+
+Each playing stream in `/api/status` carries `buffer_s`, how far behind the live edge its viewers
+play: it grows while the slate gathers, dips on a hole and recovers. The metric is
+`acestream_stream_buffer_seconds`.
 
 ## Streams nobody watches
 
