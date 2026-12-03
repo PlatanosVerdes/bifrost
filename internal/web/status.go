@@ -8,6 +8,7 @@ import (
 	"github.com/PlatanosVerdes/bifrost/internal/config"
 	"github.com/PlatanosVerdes/bifrost/internal/httpx"
 	"github.com/PlatanosVerdes/bifrost/internal/i18n"
+	"github.com/PlatanosVerdes/bifrost/internal/onair"
 	"github.com/PlatanosVerdes/bifrost/internal/stream"
 )
 
@@ -18,7 +19,8 @@ type API struct {
 	Hub     *stream.Hub
 	Catalog *catalog.Catalog
 	List    *catalog.Board
-	Config  *config.Watcher // nil in tests
+	Config  *config.Watcher  // nil in tests
+	OnAir   *onair.Catalogue // nil in tests
 }
 
 func (a *API) serveStatus(w http.ResponseWriter, r *http.Request) {
@@ -34,6 +36,9 @@ func (a *API) serveStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	if a.Config != nil {
 		body["config"] = a.Config.Status()
+	}
+	if a.OnAir != nil {
+		body["catalogue"] = a.OnAir.Summary()
 	}
 	if playing, asked, err := a.Hub.JellyfinPlaying(); asked && err != nil {
 		body["jellyfin_error"] = err.Error()

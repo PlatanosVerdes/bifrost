@@ -17,6 +17,7 @@ import (
 	"github.com/PlatanosVerdes/bifrost/internal/catalog"
 	"github.com/PlatanosVerdes/bifrost/internal/config"
 	"github.com/PlatanosVerdes/bifrost/internal/env"
+	"github.com/PlatanosVerdes/bifrost/internal/onair"
 	"github.com/PlatanosVerdes/bifrost/internal/slate"
 	"github.com/PlatanosVerdes/bifrost/internal/stream"
 	"github.com/PlatanosVerdes/bifrost/internal/web"
@@ -45,6 +46,13 @@ func main() {
 			log.Fatalf("the embedded loading slate: %v", err)
 		}
 	}
+	air := onair.New(onair.Config{
+		Engine:   cfg.aceserveBaseURL,
+		File:     filepath.Join(cfg.list.StateDir, "infohashes.json"),
+		Settings: settings.Current,
+		Channels: cat.Names,
+	})
+	go air.Run(context.Background())
 	h := stream.NewHub(stream.Config{
 		Engine:      cfg.aceserveBaseURL,
 		JellyfinURL: cfg.list.JellyfinURL,
@@ -56,6 +64,7 @@ func main() {
 		Catalog:     cat,
 		Schedule:    sched,
 		Settings:    settings.Current,
+		OnAir:       air.Status,
 	})
 	cat.Blocked = catalog.LoadBlocklist(cfg.list.StateDir)
 	factsFile := filepath.Join(cfg.list.StateDir, "sources.json")
@@ -85,7 +94,7 @@ func main() {
 
 	log.Printf("bifrost %s: %s -> %s, playlist %s", buildVersion, cfg.listenAddr, cfg.aceserveBaseURL, cfg.list.OutputFile)
 	// No WriteTimeout: a stream answer lasts as long as the broadcast.
-	a := &web.API{Name: env.Get("BIFROST_NAME", hostname()), Version: buildVersion, Hub: h, Catalog: cat, List: board, Config: settings}
+	a := &web.API{Name: env.Get("BIFROST_NAME", hostname()), Version: buildVersion, Hub: h, Catalog: cat, List: board, Config: settings, OnAir: air}
 	srv := &http.Server{Addr: cfg.listenAddr, Handler: web.Routes(a, access.New(cfg.access)), ReadHeaderTimeout: 10 * time.Second}
 	log.Fatal(srv.ListenAndServe())
 }

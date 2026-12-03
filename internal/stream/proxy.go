@@ -17,6 +17,7 @@ import (
 	"github.com/PlatanosVerdes/bifrost/internal/catalog"
 	"github.com/PlatanosVerdes/bifrost/internal/config"
 	"github.com/PlatanosVerdes/bifrost/internal/mpegts"
+	"github.com/PlatanosVerdes/bifrost/internal/onair"
 	"github.com/PlatanosVerdes/bifrost/internal/slate"
 )
 
@@ -34,6 +35,8 @@ type Hub struct {
 	client   *http.Client
 	settings func() *config.Config // read at each decision, so an edit applies to what plays without a restart
 	table    *catalog.Catalog
+
+	onAirStatus func(id string) onair.Status // the engine's catalogue of live broadcasts
 
 	mu       sync.Mutex
 	streams  map[string]*stream
@@ -111,7 +114,7 @@ func newHub(base string) *Hub {
 		client: &http.Client{Transport: engineTransport()}, streams: map[string]*stream{}, lastGood: map[string]string{}, status: &statusBoard{},
 		schedule: &catalog.Schedule{}, swarmEvery: 5 * time.Second, surveys: map[string]*SurveyState{}, judgeOver: 30 * time.Second, lastProbe: map[string]time.Time{},
 		probedAt: map[string]map[string]time.Time{}, switches: map[string]int{}, remuxRestarts: map[string]int{},
-		facts: map[string]*SourceFacts{}}
+		facts: map[string]*SourceFacts{}, onAirStatus: func(string) onair.Status { return onair.Status{} }}
 }
 
 // The engine answers its redirects with no length and keeps the connection open, so a redirect on
@@ -939,7 +942,8 @@ type Config struct {
 	Loading     *slate.Slate
 	Catalog     *catalog.Catalog
 	Schedule    *catalog.Schedule
-	Settings    func() *config.Config // nil keeps the defaults
+	Settings    func() *config.Config        // nil keeps the defaults
+	OnAir       func(id string) onair.Status // nil knows nothing of what is on air
 }
 
 func NewHub(cfg Config) *Hub {
@@ -952,5 +956,8 @@ func NewHub(cfg Config) *Hub {
 	}
 	h.thumbs = newThumbs(cfg.ThumbsDir, cfg.FFmpeg)
 	h.slate, h.loading = cfg.Slate, cfg.Loading
+	if cfg.OnAir != nil {
+		h.onAirStatus = cfg.OnAir
+	}
 	return h
 }

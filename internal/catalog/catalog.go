@@ -63,6 +63,17 @@ func (c *Catalog) NameOf(id string) string {
 	return c.names[id]
 }
 
+// Names lists every channel's name.
+func (c *Catalog) Names() []string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	out := make([]string, 0, len(c.groups))
+	for _, g := range c.groups {
+		out = append(out, g.Name)
+	}
+	return out
+}
+
 func (c *Catalog) Group(slug string) *Group {
 	c.mu.RLock()
 	defer c.mu.RUnlock()

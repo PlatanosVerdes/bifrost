@@ -16,6 +16,7 @@ import (
 	"github.com/PlatanosVerdes/bifrost/internal/config"
 	"github.com/PlatanosVerdes/bifrost/internal/httpx"
 	"github.com/PlatanosVerdes/bifrost/internal/i18n"
+	"github.com/PlatanosVerdes/bifrost/internal/onair"
 )
 
 type SourceFacts struct {
@@ -29,7 +30,8 @@ type SourceFacts struct {
 	Kept     bool      `json:"kept,omitempty"`    // dropped by the list, kept until it fails
 	Loops    int       `json:"loops,omitempty"`   // times it went back to play a stretch again, lately
 	LoopedAt time.Time `json:"looped_at,omitzero"`
-	ThumbAt  time.Time `json:"thumb_at,omitzero"` // filled for the page, never stored
+	ThumbAt  time.Time `json:"thumb_at,omitzero"` // filled for the page, never stored, as is Airing
+	onair.Airing
 }
 
 // listed says whether ffmpeg has listed the source's streams yet.

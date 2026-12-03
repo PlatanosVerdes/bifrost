@@ -24,11 +24,11 @@ func TestNormNameKeepsWhatTellsChannelsApart(t *testing.T) {
 		"FR · beIN SPORTS 3":       {"fr bein sports 3", "bein sports 3"},
 		"Red Bull TV (DAZN)":       {"red bull tv dazn", "red bull tv"},
 	} {
-		if got := normName(in, false); got != want[0] {
-			t.Errorf("strict normName(%q) = %q, want %q", in, got, want[0])
+		if got := NormName(in, false); got != want[0] {
+			t.Errorf("strict NormName(%q) = %q, want %q", in, got, want[0])
 		}
-		if got := normName(in, true); got != want[1] {
-			t.Errorf("loose normName(%q) = %q, want %q", in, got, want[1])
+		if got := NormName(in, true); got != want[1] {
+			t.Errorf("loose NormName(%q) = %q, want %q", in, got, want[1])
 		}
 	}
 }
