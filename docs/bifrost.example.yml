@@ -32,6 +32,8 @@ switch:
 
 sources:
   failed_last_for: 15m   # a source that failed or looped this lately is tried after the others
+  hide_failed_for: 24h   # a source that failed to open is left out of the opens, probes and the page this long, or until the engine lists it live; 0s keeps it
+  retest_hidden_every: 10m   # how often bifrost scrapes the trackers of the hidden sources and opens the seeded ones briefly, showing one that gives video; 0s never
   keep_dropped: 72h      # how long a channel or source the list dropped stays in the playlist; 0 plays the list as it is
 
 audio:

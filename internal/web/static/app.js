@@ -135,6 +135,7 @@ class Toasts {
 const toast = (from, text, action) => from.dispatchEvent(new CustomEvent("toast", { detail: { text, action }, bubbles: true, composed: true }));
 const playIcon = svg`<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/></svg>`;
 const spinner = svg`<svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9"/></svg>`;
+const eyeOff = svg`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.6 5.1A10 10 0 0 1 12 5c6 0 9.5 7 9.5 7a17 17 0 0 1-2.4 3.3M6.6 6.6A16 16 0 0 0 2.5 12s3.5 7 9.5 7a9.6 9.6 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18"/></svg>`;
 const trash = svg`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>`;
 
 class SourcePicker extends LitElement {
@@ -198,6 +199,9 @@ class SourcePicker extends LitElement {
     .bar::before { content: ""; position: absolute; inset: 0; border-radius: 4px; background: var(--spectrum);
       clip-path: inset(0 calc(100% - var(--done)) 0 0); transition: clip-path .6s ease-out; }
     @media (prefers-reduced-motion: reduce) { .bar::before { transition: none; } }
+    .hid { margin: 8px 0 0; font-size: 12px; }
+    .line .name .eye { display: inline-flex; margin-left: 6px; vertical-align: -2px; color: var(--muted); }
+    .line .name .eye svg { width: 14px; height: 14px; }
     .removed { margin-top: 12px; font-size: 12px; color: var(--muted); }
     .removed summary { cursor: pointer; margin-bottom: 8px; }
     .zoom { position: absolute; inset: 0; background: var(--surface); border-radius: 14px; padding: 18px; display: flex; flex-direction: column; gap: 8px; cursor: zoom-out; }
@@ -312,7 +316,7 @@ class SourcePicker extends LitElement {
   // Numbered in the playlist's order, so a source keeps its number whichever plays.
   ranked() {
     const c = this.channel;
-    return (c.sources?.length ? c.sources : c.ids.map((id) => ({ id }))).map((x, i) => ({ ...x, n: i + 1 }))
+    return (c.sources?.length ? c.sources : c.ids.map((id) => ({ id }))).map((x, i) => ({ ...x, n: x.n ?? i + 1 }))
       .sort((a, b) => (a.outcome === "failed") - (b.outcome === "failed") || looping(a) - looping(b) ||
         (b.headroom ?? -1) - (a.headroom ?? -1) || (b.availability ?? 0) - (a.availability ?? 0));
   }
@@ -351,11 +355,12 @@ class SourcePicker extends LitElement {
           const on = x.id === c.playing?.source, mine = pick?.id === x.id, edit = this.edit?.id === x.id ? this.edit : null;
           return html`<li class="line ${on ? "on" : ""} ${dead(x) && !on ? "dead" : ""}" data-id=${x.id}>
             ${this.thumb(x, on, c.survey?.current === x.id)}
-            <span class="name"><b>${t("Source {n}", { n: x.n })}</b><span class="id" title=${x.id}>${x.id.slice(0, 8)}</span>${i === 0 && x.headroom != null && !dead(x) ? html`<span class="tag">${t("Best")}</span>` : nothing}${mine && pick.error ? html` <span class="bad">${pick.error}</span>` : nothing}${edit?.error ? html` <span class="bad">${edit.error}</span>` : nothing}</span>
+            <span class="name"><b>${t("Source {n}", { n: x.n })}</b>${x.hidden ? html`<span class="eye" title=${t("Hidden: it failed to open. Shown because every source of this channel is hidden")} aria-label=${t("Hidden")}>${eyeOff}</span>` : nothing}<span class="id" title=${x.id}>${x.id.slice(0, 8)}</span>${i === 0 && x.headroom != null && !dead(x) ? html`<span class="tag">${t("Best")}</span>` : nothing}${mine && pick.error ? html` <span class="bad">${pick.error}</span>` : nothing}${edit?.error ? html` <span class="bad">${edit.error}</span>` : nothing}</span>
             <span class="acts">${!on && live ? html`<button class="play" title=${t("Play source {n}", { n: x.n })} aria-label=${mine && pending ? t("Switching…") : t("Play source {n}", { n: x.n })} ?disabled=${pending} @click=${() => this.choose(x)}>${mine && pending ? spinner : playIcon}</button>` : nothing}</span>
             <span class="info">${this.facts(x)}</span>
-            ${on ? nothing : html`<button class="remove" title=${t("Remove from this channel")} aria-label=${t("Remove source {n} from this channel", { n: x.n })} ?disabled=${pending || edit || c.ids.length < 2} @click=${() => this.block(x, true)}>${trash}</button>`}</li>`;
+            ${on ? nothing : html`<button class="remove" title=${t("Remove from this channel")} aria-label=${t("Remove source {n} from this channel", { n: x.n })} ?disabled=${pending || edit || c.ids.length + (c.hidden ?? 0) < 2} @click=${() => this.block(x, true)}>${trash}</button>`}</li>`;
         })}</ul>
+        ${c.hidden ? html`<p class="hid muted" title=${t("They failed to open; one comes back once it gives video again")}>${plural(c.hidden, "{n} hidden source", "{n} hidden sources")}</p>` : nothing}
         ${c.blocked?.length ? html`<details class="removed"><summary>${plural(c.blocked.length, "{n} removed source", "{n} removed sources")}</summary>
           <ul class="panel">${c.blocked.map((x) => {
             const edit = this.edit?.id === x.id ? this.edit : null;

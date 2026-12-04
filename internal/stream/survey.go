@@ -55,6 +55,7 @@ func (h *Hub) ServeSurvey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	_, hidden := h.openOrder(slug, ids)
 	h.mu.Lock()
 	if busy := h.surveyBusy(r, slug); busy != "" {
 		h.mu.Unlock()
@@ -71,7 +72,7 @@ func (h *Hub) ServeSurvey(w http.ResponseWriter, r *http.Request) {
 	for _, id := range ids {
 		f := h.facts[id]
 		fresh := f != nil && time.Since(f.SeenAt) < surveyFresh && time.Since(h.thumbs.at(id)) < surveyFresh
-		if id != playing && !fresh {
+		if id != playing && !fresh && !hidden[id] {
 			todo = append(todo, id)
 		}
 	}
@@ -116,31 +117,46 @@ func (h *Hub) runSurvey(slug string, todo []string) {
 		h.mu.Lock()
 		h.surveys[slug].Current, h.surveys[slug].Done = id, i
 		h.mu.Unlock()
-		h.surveyOne(name, id)
+		h.waitForSwitches()
+		if h.surveyOne(context.Background(), name, id) == surveyNoVideo {
+			h.noteOutcome(id, "failed")
+		}
 	}
 }
 
-func (h *Hub) surveyOne(name, id string) {
+type surveyResult int8
+
+const (
+	surveyVideo surveyResult = iota
+	surveyNoVideo
+	surveyCut // by its caller: no fair look at the source
+)
+
+// surveyOne records the source's facts only when it gave video.
+func (h *Hub) surveyOne(parent context.Context, name, id string) surveyResult {
+	failed := func() surveyResult {
+		if parent.Err() != nil {
+			return surveyCut
+		}
+		return surveyNoVideo
+	}
 	label := name + " [survey " + short(id) + "]"
-	h.waitForSwitches()
 	start := time.Now()
 	openBy := start.Add(min(h.settings().Waits.Source, surveyOpenWait))
-	ctx, cancel := context.WithTimeout(context.Background(), time.Until(openBy)+surveyFor+5*time.Second)
+	ctx, cancel := context.WithTimeout(parent, time.Until(openBy)+surveyFor+5*time.Second)
 	defer cancel()
 	// open() looks at its deadline only between attempts; a request the engine holds would hold the check.
 	expired := time.AfterFunc(time.Until(openBy), cancel)
 	target := fmt.Sprintf("%s/ace/getstream?id=%s&pid=bifrost-survey-%d", h.base, id, h.probes.Add(1))
 	resp, session, ok := openEngine(ctx, h.client, target, nil, label, openBy)
 	if !ok {
-		h.noteOutcome(id, "failed")
-		return
+		return failed()
 	}
 	first, ok := awaitFirstBytes(ctx, resp.Body, label, start, openBy)
 	if !expired.Stop() || !ok {
 		resp.Body.Close()
 		session.stop()
-		h.noteOutcome(id, "failed")
-		return
+		return failed()
 	}
 	up := feed(ctx, id, resp, first, session)
 	defer up.cancel()
@@ -167,6 +183,9 @@ collect:
 		}
 	}
 	up.cancel()
+	if parent.Err() != nil {
+		return surveyCut
+	}
 
 	height, audio := h.thumbs.cutNow(id, buf)
 	log.Printf("[survey] %s: %d KB, %dp, %s, %d peers", label, len(buf)>>10, height, audio, peers)
@@ -179,13 +198,14 @@ collect:
 		}
 		f.SeenAt, f.Outcome = time.Now(), "probed"
 	})
+	return surveyVideo
 }
 
-// waitForSwitches holds a survey while a pick or a probe opens a source, so the two never add up.
+// waitForSwitches holds a survey while a pick, a probe or a retest's thumbnail opens a source.
 func (h *Hub) waitForSwitches() {
 	for {
 		h.mu.Lock()
-		busy := h.probing != ""
+		busy := h.probing != "" || h.retesting
 		h.mu.Unlock()
 		if !busy {
 			return

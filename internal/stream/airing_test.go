@@ -97,7 +97,7 @@ func TestChannelsShowWhatTheCatalogueSays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `[{"id":"a","availability":0.75},{"id":"b"},{"id":"c"}]`; string(b) != want {
+	if want := `[{"id":"a","n":1,"availability":0.75},{"id":"b","n":2},{"id":"c","n":3}]`; string(b) != want {
 		t.Errorf("sources %s, want %s", b, want)
 	}
 }

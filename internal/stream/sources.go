@@ -1,6 +1,7 @@
 package stream
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -26,17 +27,32 @@ type SourceFacts struct {
 	Headroom float64   `json:"headroom,omitempty"`
 	Peers    int       `json:"peers,omitempty"`
 	SeenAt   time.Time `json:"seen_at,omitzero"`
+	// Failed is when its failures in a row began; a retest that fails again moves SeenAt, not this.
+	Failed   time.Time `json:"failed,omitzero"`
 	Outcome  string    `json:"outcome,omitempty"` // played, probed, failed
 	Kept     bool      `json:"kept,omitempty"`    // dropped by the list, kept until it fails
 	Loops    int       `json:"loops,omitempty"`   // times it went back to play a stretch again, lately
 	LoopedAt time.Time `json:"looped_at,omitzero"`
-	ThumbAt  time.Time `json:"thumb_at,omitzero"` // filled for the page, never stored, as is Status
+	ThumbAt  time.Time `json:"thumb_at,omitzero"` // filled for the page, never stored, as are N, Hidden and Status
+	N        int       `json:"n,omitempty"`       // its place in the channel's playlist, counting hidden sources
+	Hidden   bool      `json:"hidden,omitempty"`  // would be hidden, shown since all of the channel's are
 	onair.Status
 }
 
 // listed says whether ffmpeg has listed the source's streams yet.
 func (f *SourceFacts) listed() bool {
 	return f != nil && (f.Height > 0 || f.Audio != "")
+}
+
+func (f *SourceFacts) failedWithin(d time.Duration) bool {
+	return f != nil && f.Outcome == "failed" && time.Since(f.SeenAt) < d
+}
+
+// hidden says whether a source that failed to open is kept out of the opens and the page, until the
+// catalogue lists it live or hideFor has passed.
+func (f *SourceFacts) hidden(hideFor time.Duration, air onair.Status) bool {
+	return f != nil && hideFor > 0 && f.Outcome == "failed" && time.Since(cmp.Or(f.Failed, f.SeenAt)) < hideFor &&
+		air.Availability == 0
 }
 
 func (f *SourceFacts) silent() bool {
@@ -181,7 +197,19 @@ func (h *Hub) Failed(id string) bool {
 }
 
 func (h *Hub) noteOutcome(id, outcome string) {
-	h.noteSource(id, func(f *SourceFacts) { f.Outcome, f.SeenAt = outcome, time.Now() })
+	now, hideFor := time.Now(), h.settings().Sources.HideFailedFor
+	h.noteSource(id, func(f *SourceFacts) { f.note(outcome, now, hideFor) })
+}
+
+func (f *SourceFacts) note(outcome string, now time.Time, hideFor time.Duration) {
+	switch since := cmp.Or(f.Failed, f.SeenAt); {
+	case outcome != "failed":
+	case f.Outcome != "failed" || now.Sub(since) >= hideFor:
+		f.Failed = now
+	default:
+		f.Failed = since
+	}
+	f.Outcome, f.SeenAt = outcome, now
 }
 
 // The playlist's order, so the page numbers a source the same whichever plays.

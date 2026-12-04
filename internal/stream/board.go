@@ -169,19 +169,39 @@ func (h *Hub) onAir(slug string) (now, next *catalog.Airing) {
 // failed lately or plays no sound last, so a dead first source does not cost every open its whole wait.
 // Within each, the catalogue's live broadcasts go first, the most available first.
 func (h *Hub) ordered(slug string, ids []string) []string {
+	out, _, _ := h.rank(slug, ids, false)
+	return out
+}
+
+// openOrder is ordered without the hidden sources, unless every one is so a channel always has
+// something to try, and with the ones it left out.
+func (h *Hub) openOrder(slug string, ids []string) ([]string, map[string]bool) {
+	order, hidden, _ := h.rank(slug, ids, true)
+	return order, hidden
+}
+
+// rank's allHidden says every source would be hidden, so none is and hidden is empty.
+func (h *Hub) rank(slug string, ids []string, hide bool) (order []string, hidden map[string]bool, allHidden bool) {
 	settings := h.settings()
 	air := h.airing(ids)
 	h.mu.Lock()
 	good := h.lastGood[slug]
 	failed, looping := map[string]bool{}, h.loopingLately(ids, settings.Sources.FailedLastFor)
+	hidden = map[string]bool{}
 	for _, id := range ids {
 		f := h.facts[id]
-		if f != nil && f.Outcome == "failed" && time.Since(f.SeenAt) < settings.Sources.FailedLastFor ||
-			settings.Audio.Required && f.silent() {
+		if f.failedWithin(settings.Sources.FailedLastFor) || settings.Audio.Required && f.silent() {
 			failed[id] = true
+		}
+		if hide && f.hidden(settings.Sources.HideFailedFor, air[id]) {
+			hidden[id] = true
 		}
 	}
 	h.mu.Unlock()
+	out := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return hidden[id] })
+	if len(out) == 0 {
+		out, hidden, allHidden = slices.Clone(ids), map[string]bool{}, len(hidden) > 0
+	}
 	rank := func(id string) int {
 		switch {
 		case failed[id]:
@@ -193,9 +213,8 @@ func (h *Hub) ordered(slug string, ids []string) []string {
 		}
 		return 1
 	}
-	out := slices.Clone(ids)
 	slices.SortStableFunc(out, func(a, b string) int { return cmp.Or(rank(a)-rank(b), air[a].Compare(air[b])) })
-	return out
+	return out, hidden, allHidden
 }
 
 func (h *Hub) airing(ids []string) map[string]onair.Status {
@@ -260,7 +279,8 @@ type ChannelInfo struct {
 	LastOpen *OpenRecord     `json:"last_open,omitempty"`
 	Now      *catalog.Airing `json:"now,omitempty"`
 	Next     *catalog.Airing `json:"next,omitempty"`
-	Sources  []SourceFacts   `json:"sources"` // the playlist's order, with what was last seen of each
+	Sources  []SourceFacts   `json:"sources"`          // the playlist's order, with what was last seen of each
+	Hidden   int             `json:"hidden,omitempty"` // sources left out of IDs and Sources since they failed to open
 	Blocked  []SourceFacts   `json:"blocked,omitempty"`
 	Survey   *SurveyState    `json:"survey,omitempty"`
 }
@@ -287,9 +307,15 @@ func (h *Hub) Channels() []ChannelInfo {
 				blocked = append(blocked, id)
 			}
 		}
+		order, hidden, allHidden := h.rank(slug, ids, true)
+		shown := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return hidden[id] })
 		out = append(out, ChannelInfo{Slug: slug, Name: g.Name, Group: m3u.Attr(g.Extinf, "group-title"),
-			Logo: m3u.Attr(g.Extinf, "tvg-logo"), TvgID: m3u.Attr(g.Extinf, "tvg-id"), IDs: h.ordered(slug, ids),
-			LastOpen: h.lastOpen(slug), Sources: h.sourcesOf(ids), Blocked: h.sourcesOf(blocked)})
+			Logo: m3u.Attr(g.Extinf, "tvg-logo"), TvgID: m3u.Attr(g.Extinf, "tvg-id"), IDs: order,
+			LastOpen: h.lastOpen(slug), Sources: h.sourcesOf(shown), Hidden: len(hidden), Blocked: h.sourcesOf(blocked)})
+		for i := range out[len(out)-1].Sources {
+			out[len(out)-1].Sources[i].N = slices.Index(ids, shown[i]) + 1
+			out[len(out)-1].Sources[i].Hidden = allHidden
+		}
 		for _, list := range [][]SourceFacts{out[len(out)-1].Sources, out[len(out)-1].Blocked} {
 			for i := range list {
 				list[i].Kept, list[i].ThumbAt = g.Kept[list[i].ID], h.thumbAt(list[i].ID)

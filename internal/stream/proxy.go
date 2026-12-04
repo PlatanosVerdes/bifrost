@@ -37,6 +37,7 @@ type Hub struct {
 	table    *catalog.Catalog
 
 	onAirStatus func(id string) onair.Status // the engine's catalogue of live broadcasts
+	seeded      func(ctx context.Context, ids []string) (map[string]bool, error)
 
 	mu       sync.Mutex
 	streams  map[string]*stream
@@ -50,6 +51,7 @@ type Hub struct {
 
 	judgeOver     time.Duration                   // the playing source's average over this is what a candidate must beat
 	probing       string                          // the slug probing another source: one probe at a time, Pi-wide
+	retesting     bool                            // a retest is opening a seeded hidden source
 	lastProbe     map[string]time.Time            // slug -> when its last probe ended
 	probedAt      map[string]map[string]time.Time // slug -> content id -> when it was last probed
 	switches      map[string]int                  // slug -> source switches since bifrost started
@@ -127,12 +129,12 @@ func engineTransport() *http.Transport {
 
 func (h *Hub) planFor(r *http.Request) (plan, bool) {
 	if slug, ok := strings.CutPrefix(r.URL.Path, "/channel/"); ok {
-		name, ids := h.table.Lookup(slug)
-		if len(ids) == 0 {
+		name, sources := h.channelSources(slug)
+		if len(sources) == 0 {
 			return plan{label: slug}, false
 		}
 		waits := h.settings().Waits
-		return plan{key: "channel:" + slug, label: name, slug: slug, sources: h.ordered(slug, ids),
+		return plan{key: "channel:" + slug, label: name, slug: slug, sources: sources,
 			budget: waits.Channel, perSource: waits.Source}, true
 	}
 	id := contentID(r.RequestURI)
@@ -141,6 +143,13 @@ func (h *Hub) planFor(r *http.Request) (plan, bool) {
 	}
 	wait := h.settings().Waits.Max
 	return plan{key: id, label: h.label(id), sources: []string{id}, budget: wait, perSource: wait}, true
+}
+
+// channelSources is a channel's name and the sources an open tries, in that order.
+func (h *Hub) channelSources(slug string) (string, []string) {
+	name, ids := h.table.Lookup(slug)
+	order, _ := h.openOrder(slug, ids)
+	return name, order
 }
 
 func (h *Hub) label(id string) string {
@@ -389,6 +398,11 @@ func (s *stream) runSlate(ctx context.Context, p plan, headers http.Header, star
 	defer tick.Stop()
 	results := make(chan *found, 1)
 	search := func() {
+		p := p
+		// Ranked again on each look, so a source hidden by the last one gives way to those it hid before.
+		if _, sources := s.h.channelSources(p.slug); len(sources) > 0 {
+			p.sources = sources
+		}
 		go func() {
 			if src, ok := s.findSource(ctx, p, headers); ok {
 				results <- &src
@@ -868,7 +882,10 @@ func open(ctx context.Context, client *http.Client, target string, headers http.
 			log.Printf("[proxy] %s no stream yet, retrying", ch)
 			lastLog = time.Now()
 		}
-		time.Sleep(retryInterval)
+		select {
+		case <-ctx.Done():
+		case <-time.After(retryInterval):
+		}
 	}
 }
 
@@ -942,8 +959,9 @@ type Config struct {
 	Loading     *slate.Slate
 	Catalog     *catalog.Catalog
 	Schedule    *catalog.Schedule
-	Settings    func() *config.Config        // nil keeps the defaults
-	OnAir       func(id string) onair.Status // nil knows nothing of what is on air
+	Settings    func() *config.Config                                            // nil keeps the defaults
+	OnAir       func(id string) onair.Status                                     // nil knows nothing of what is on air
+	Seeded      func(ctx context.Context, ids []string) (map[string]bool, error) // nil never retests a hidden source
 }
 
 func NewHub(cfg Config) *Hub {
@@ -959,5 +977,6 @@ func NewHub(cfg Config) *Hub {
 	if cfg.OnAir != nil {
 		h.onAirStatus = cfg.OnAir
 	}
+	h.seeded = cfg.Seeded
 	return h
 }

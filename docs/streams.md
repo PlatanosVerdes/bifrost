@@ -154,6 +154,55 @@ known and the order is the one above without it.
 The page shows a live source's availability (`92%`); the API carries `availability` per source. A
 change to `catalogue` applies at the next read.
 
+## Sources that fail to open
+
+A list carries dead sources next to working ones, and the picker showed them as a striped "Failed"
+row beside the source that plays. So a source that fails to open (no video within its wait, an
+engine error, a pick or a probe that never starts, a check that gets nothing) is hidden: an open
+does not try it, a probe passes over it, "Check sources" skips it, and `/api/channels` leaves it out
+of `ids` and `sources` and counts it in `hidden`. The picker says how many ("2 hidden sources") in
+small muted text. A probe that opens and is kept only because the playing source is better is not
+a failure.
+
+Hiding is not the blocklist: nothing is removed, and a hidden source comes back by itself.
+
+- **Retested in the background.** Every `sources.retest_hidden_every` (10m) bifrost asks the
+  BitTorrent trackers of each hidden source whether anyone seeds it, and opens only those someone
+  does. That covers every hidden source, even those of a channel whose every source is hidden, the
+  one tried longest ago first.
+  - **Its swarm**: the content id's transport file, fetched once from AceStream's `gettorrent`
+    mirrors (`s1`-`s3.torrentstream.info`, `.net`, `.org`) and kept in `STATE_DIR/content-ids.json`
+    since it never changes, names the infohash and the trackers. The protocol is as documented by
+    [aceclient](https://github.com/donmerendolo/aceclient).
+  - **The scrape**: a UDP tracker scrape (BEP 15, 5 s per tracker) of the first 3 `udp://` trackers
+    of each source that answer, all hidden sources of a tracker in one request. Only seeders count:
+    dead sources still show many leechers. `http://` trackers are not asked.
+  - **Seeders on a tracker**: it is opened briefly the way "Check sources" does, with a pid of its
+    own, one at a time, never next to a probe, a pick, a check or a channel still looking for its
+    first video, and cut short the moment one starts. Video shows it again with its picture and
+    facts; no video keeps it hidden. Cut short, it is left for the next pass. Without ffmpeg there is
+    no such open, and nothing comes back this way.
+  - **No seeders on any tracker that answered**: stays hidden, and its last try moves. The engine is
+    not touched.
+  - **No tracker answered, no server knows the id, or a request failed**: left as it is. An id no
+    server knows is asked about again after 6 hours. A pass where no tracker answers, or failing
+    `gettorrent` mirrors (or a 429/503 with `Retry-After`), hold those requests back 10 minutes and
+    twice as long after each failure in a row up to 2 hours, or as long as asked (up to a day).
+
+  Nothing comes back without giving video. `0s` turns it off, leaving only the catalogue and
+  `hide_failed_for` to bring a source back.
+- **Listed live.** The engine's catalogue listing it live shows it at once.
+- **At most `sources.hide_failed_for`** (24h) from the first of its failures in a row, however often a
+  retest failed since; then an open tries it again, last, and a new failure hides it again. Playing
+  or being probed shows it too.
+
+It is kept in `STATE_DIR/sources.json` with the rest of what was seen of each source, so a restart
+does not bring it back. A channel whose every source is hidden still opens: it tries them all, by
+the usual order, and the picker shows them, each with a grey crossed-out eye and `hidden: true` in
+`/api/channels`. While the slate plays, each new look ranks the sources
+again, so one that failed on the last look gives way to those it hid. `hide_failed_for: 0s` turns
+hiding off: a failed source is then only tried last for `sources.failed_last_for`, as before.
+
 ## While nothing delivers
 
 With ffmpeg available (and `slate` not `false`) a channel does not answer with an error. The viewer is
