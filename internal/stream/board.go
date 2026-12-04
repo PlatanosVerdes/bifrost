@@ -47,7 +47,7 @@ type StreamStatus struct {
 	BufferS       float64       `json:"buffer_s"`          // the lead the viewers have against the swarm's holes
 	LastSwitch    *switchRecord `json:"last_switch,omitempty"`
 	LastProbe     *probeRecord  `json:"last_probe,omitempty"`
-	onair.Airing                // of the playing source
+	onair.Status                // of the playing source
 
 	channelSwitches int // since bifrost started, for the metric
 	remuxRestarts   int // since bifrost started, for the metric
@@ -149,9 +149,7 @@ func (h *Hub) StreamsNow() []StreamStatus {
 				Probing: s.probing != "", ProbingSource: s.probing, Switches: s.switches, LastSwitch: s.lastSwitch,
 				LastProbe: s.lastProbe, BufferS: tenths(time.Duration(s.held.Load())), channelSwitches: switches[s.slug], remuxRestarts: restarts[s.slug]})
 			out[len(out)-1].Now, out[len(out)-1].Next = h.onAir(s.slug)
-			if s.source != "" {
-				out[len(out)-1].Airing = h.onAirStatus(s.source).Airing()
-			}
+			out[len(out)-1].Status = h.onAirStatus(s.source)
 		}
 		s.mu.Unlock()
 	}
@@ -168,8 +166,8 @@ func (h *Hub) onAir(slug string) (now, next *catalog.Airing) {
 }
 
 // The source that last produced video goes first, one that looped lately after the rest and one that
-// failed lately, plays no sound or is off air last, so a dead first source does not cost every open its
-// whole wait. Within each, the catalogue's live broadcasts go first, the most available first.
+// failed lately or plays no sound last, so a dead first source does not cost every open its whole wait.
+// Within each, the catalogue's live broadcasts go first, the most available first.
 func (h *Hub) ordered(slug string, ids []string) []string {
 	settings := h.settings()
 	air := h.airing(ids)
@@ -179,7 +177,7 @@ func (h *Hub) ordered(slug string, ids []string) []string {
 	for _, id := range ids {
 		f := h.facts[id]
 		if f != nil && f.Outcome == "failed" && time.Since(f.SeenAt) < settings.Sources.FailedLastFor ||
-			settings.Audio.Required && f.silent() || air[id].Verdict == onair.Off {
+			settings.Audio.Required && f.silent() {
 			failed[id] = true
 		}
 	}
@@ -295,7 +293,7 @@ func (h *Hub) Channels() []ChannelInfo {
 		for _, list := range [][]SourceFacts{out[len(out)-1].Sources, out[len(out)-1].Blocked} {
 			for i := range list {
 				list[i].Kept, list[i].ThumbAt = g.Kept[list[i].ID], h.thumbAt(list[i].ID)
-				list[i].Airing = h.onAirStatus(list[i].ID).Airing()
+				list[i].Status = h.onAirStatus(list[i].ID)
 			}
 		}
 		out[len(out)-1].Survey = h.surveying(slug)
