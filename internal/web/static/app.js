@@ -1,12 +1,12 @@
 // bifrost's status page: the app element fetches, every component below renders what it is given.
-import { LitElement, html, svg, css, nothing, keyed } from "./vendor/lit-all.min.js";
-import { lang, t, plural } from "./i18n.js";
+import { LitElement, html, svg, css, nothing, keyed } from "/vendor/lit-all.min.js";
+import { lang, t, plural } from "/i18n.js";
 
 document.documentElement.lang = lang;
 
 const REFRESH_MS = 3000;
-// Where the address points: the view by its hash, the channel whose sources are open by its path.
-const located = () => ({ view: location.hash === "#activity" ? "activity" : "channels", route: location.pathname.slice(1) || null });
+// Where the address points: the view by its hash, the channel whose sources are open by its link, /c/<link>.
+const located = () => ({ view: location.hash === "#activity" ? "activity" : "channels", route: location.pathname.match(/^\/c\/([0-9a-f]+)$/)?.[1] ?? null });
 
 // Drawn here from the email, so the address never leaves the page: two hues from its hash and the
 // first letter of the user part.
@@ -142,7 +142,7 @@ const audioFacts = (audio) => {
 const percent = (share) => Math.round(share * 100);
 const dead = (x) => x.outcome === "failed";
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-const thumbSrc = (id, at) => `api/thumbs/${id}?t=${Date.parse(at)}`;
+const thumbSrc = (id, at) => `/api/thumbs/${id}?t=${Date.parse(at)}`;
 // A toast hides by itself, but not while the pointer or focus is on it, so its action stays reachable.
 class Toasts {
   constructor(host) { this.host = host; this.note = null; }
@@ -158,7 +158,7 @@ class Toasts {
         ? html`<button class="act" @click=${() => { const run = n.action.run; this.close(); run(); }}>${n.action.label}</button>` : nothing}<button aria-label=${t("Dismiss")} @click=${() => this.close()}>✕</button></div>`;
   }
 }
-const openSheet = (from, slug) => from.dispatchEvent(new CustomEvent("sheet", { detail: slug, bubbles: true, composed: true }));
+const openSheet = (from, link) => from.dispatchEvent(new CustomEvent("sheet", { detail: link, bubbles: true, composed: true }));
 const toast = (from, text, action) => from.dispatchEvent(new CustomEvent("toast", { detail: { text, action }, bubbles: true, composed: true }));
 const playIcon = svg`<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/></svg>`;
 const spinner = svg`<svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9"/></svg>`;
@@ -283,14 +283,14 @@ class SourcePicker extends LitElement {
     const sheet = this.renderRoot.querySelector("dialog.sources");
     if (sheet.open) return;
     sheet.showModal();
-    openSheet(this, this.channel.slug);
+    openSheet(this, this.channel.link);
   }
 
   async choose(x) {
     const c = this.channel;
     this.pick = { id: x.id };
     try {
-      const r = await fetch(`api/channels/${c.slug}/source`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: x.id }) })
+      const r = await fetch(`/api/channels/${c.slug}/source`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: x.id }) })
         .catch(() => { throw new Error(t("Could not reach bifrost")); });
       if (!r.ok) {
         const body = await r.json().catch(() => null);
@@ -310,7 +310,7 @@ class SourcePicker extends LitElement {
     const c = this.channel;
     this.edit = { id: x.id };
     try {
-      const r = await fetch(`api/channels/${c.slug}/blocked/${x.id}`, { method: removed ? "POST" : "DELETE" })
+      const r = await fetch(`/api/channels/${c.slug}/blocked/${x.id}`, { method: removed ? "POST" : "DELETE" })
         .catch(() => { throw new Error(t("Could not reach bifrost")); });
       if (!r.ok) {
         const body = await r.json().catch(() => null);
@@ -330,7 +330,7 @@ class SourcePicker extends LitElement {
     const c = this.channel;
     this.check = { busy: true };
     try {
-      const r = await fetch(`api/channels/${c.slug}/survey`, { method: "POST" }).catch(() => { throw new Error(t("Could not reach bifrost")); });
+      const r = await fetch(`/api/channels/${c.slug}/survey`, { method: "POST" }).catch(() => { throw new Error(t("Could not reach bifrost")); });
       const body = await r.json().catch(() => null);
       if (!r.ok) throw new Error(body?.error || t("No answer from bifrost (HTTP {status})", { status: r.status }));
       if (!body.checking) this.say(t("Every source of this channel was checked a moment ago"));
@@ -447,10 +447,10 @@ class ChannelGroup extends LitElement {
         const st = channelState(c, this.jellyfin);
         return html`<li>
           <i class="dot ${st.tone}" aria-hidden="true"></i>
-          <button class="name" aria-haspopup="dialog" @click=${() => openSheet(this, c.slug)}>${c.name}</button>
-          <button class="src" aria-haspopup="dialog" @click=${() => openSheet(this, c.slug)}>${plural(c.ids.length, "{n} source", "{n} sources")}</button>
+          <button class="name" aria-haspopup="dialog" @click=${() => openSheet(this, c.link)}>${c.name}</button>
+          <button class="src" aria-haspopup="dialog" @click=${() => openSheet(this, c.link)}>${plural(c.ids.length, "{n} source", "{n} sources")}</button>
           ${c.now ? html`<span class="air" title=${t("{title}, until {time}", { title: c.now.title, time: hhmm(c.now.stop) })}>${parts(c.now.title, t("until {time}", { time: hhmm(c.now.stop) }))}</span>` : nothing}
-          <span class="state ${st.tone === "none" ? "" : st.tone}">${st.text}<source-picker .channel=${c} .reload=${this.reload} .open=${c.slug === this.route}></source-picker></span>
+          <span class="state ${st.tone === "none" ? "" : st.tone}">${st.text}<source-picker .channel=${c} .reload=${this.reload} .open=${c.link === this.route}></source-picker></span>
         </li>`;
       })}</ul>
     </section>`;
@@ -726,7 +726,7 @@ class ShareDialog extends LitElement {
     this.error = ""; this.data = null; this.created = "";
     this.renderRoot.querySelector("dialog").showModal();
     try {
-      const r = await fetch("api/access?lists=1");
+      const r = await fetch("/api/access?lists=1");
       const data = await r.json();
       if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
       this.data = data;
@@ -735,7 +735,7 @@ class ShareDialog extends LitElement {
     }
   }
 
-  async change(method, body, path = "api/access/members") {
+  async change(method, body, path = "/api/access/members") {
     this.busy = true; this.error = "";
     try {
       const r = await fetch(path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -759,7 +759,7 @@ class ShareDialog extends LitElement {
   }
 
   async createLink(group) {
-    if (await this.change("POST", { group: group.id }, "api/access/links")) this.created = this.data.created;
+    if (await this.change("POST", { group: group.id }, "/api/access/links")) this.created = this.data.created;
   }
 
   copy(text) {
@@ -802,7 +802,7 @@ class ShareDialog extends LitElement {
           <p class="hint">${t("Whoever opens it first gets in, so send it only to the person you mean.")}</p>`}
       ${links.length ? html`<h4>${t("Invite links not used yet")}</h4><ul>${links.map(([id, l]) => html`<li>
         <span class="who">${l.by === this.access.me?.toLowerCase() ? t("Made by you") : t("Made by {by}", { by: l.by })}<small>${t("works until {date}", { date: day(l.expires) })}</small></span>
-        <button class="btn remove" ?disabled=${this.busy} @click=${() => this.change("DELETE", { id }, "api/access/links")}>${t("Revoke")}</button></li>`)}</ul>` : nothing}`;
+        <button class="btn remove" ?disabled=${this.busy} @click=${() => this.change("DELETE", { id }, "/api/access/links")}>${t("Revoke")}</button></li>`)}</ul>` : nothing}`;
   }
 
   render() {
@@ -875,13 +875,13 @@ class BifrostApp extends LitElement {
     this.addEventListener("sheet", (e) => this.follow(e.detail));
   }
 
-  // The address follows the sheet: an open channel is at /<slug>, and closing it goes back to where it was opened.
-  follow(slug) {
-    if (slug === this.route) return;
-    if (slug) history.pushState({ sheet: true }, "", `/${slug}${location.hash}`);
+  // The address follows the sheet: an open channel is at /c/<link>, and closing it goes back to where it was opened.
+  follow(link) {
+    if (link === this.route) return;
+    if (link) history.pushState({ sheet: true }, "", `/c/${link}${location.hash}`);
     else if (history.state?.sheet) history.back();
     else history.replaceState(null, "", `/${location.hash}`);
-    this.route = slug;
+    this.route = link;
   }
 
   // A popover, so it shows above the source picker's modal dialog too.
@@ -904,7 +904,7 @@ class BifrostApp extends LitElement {
     window.addEventListener("hashchange", this.onLocation);
     window.addEventListener("popstate", this.onLocation);
     this.refresh();
-    fetch("api/access").then((r) => r.ok ? r.json() : null).then((a) => { this.access = a; }).catch(() => {});
+    fetch("/api/access").then((r) => r.ok ? r.json() : null).then((a) => { this.access = a; }).catch(() => {});
     // Only while the page is in view, and at once on coming back, so a hidden tab costs the Pi nothing.
     this.timer = setInterval(() => { if (!document.hidden) this.refresh(); }, REFRESH_MS);
     this.onVisible = () => { if (!document.hidden) this.refresh(); };
@@ -922,9 +922,9 @@ class BifrostApp extends LitElement {
   async refresh() {
     try {
       const [status, channels] = await Promise.all([
-        fetch("api/status").then((r) => r.json()), fetch("api/channels").then((r) => r.json())]);
+        fetch("/api/status").then((r) => r.json()), fetch("/api/channels").then((r) => r.json())]);
       this.status = status; this.channels = channels.channels || []; this.reachable = true;
-      if (this.route && !this.channels.some((c) => c.slug === this.route)) this.follow(null);
+      if (this.route && this.channels.length && !this.channels.some((c) => c.link === this.route)) this.follow(null);
     } catch {
       this.reachable = false;
     }

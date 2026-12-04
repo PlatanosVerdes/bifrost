@@ -281,3 +281,26 @@ func TestLadderSiblingsNeedTheSameNameUnlessTurnedOff(t *testing.T) {
 		})
 	}
 }
+
+func TestLinkFindsItsChannel(t *testing.T) {
+	t.Parallel()
+	cat := &Catalog{}
+	cat.Set([]string{"channel-a-1080p", "channel-b"}, map[string]*Group{"channel-a-1080p": {Name: "Channel A 1080p"}, "channel-b": {Name: "Channel B"}})
+	if got := Link("channel-a-1080p"); got != "bd64a178" {
+		t.Fatalf("Link = %q, want the first 8 hex characters of the slug's sha256", got)
+	}
+	for _, c := range []struct{ code, want string }{
+		{Link("channel-a-1080p"), "channel-a-1080p"},
+		{Link("channel-b"), "channel-b"},
+		{Link("channel-c"), ""},
+		{"channel-a-1080p", ""},
+		{"", ""},
+	} {
+		t.Run(c.code, func(t *testing.T) {
+			t.Parallel()
+			if got := cat.ByLink(c.code); got != c.want {
+				t.Errorf("ByLink(%q) = %q, want %q", c.code, got, c.want)
+			}
+		})
+	}
+}
