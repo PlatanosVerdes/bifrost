@@ -64,3 +64,33 @@ func testAPI(cfg stream.Config) *API {
 	}
 	return &API{Hub: stream.NewHub(cfg), Catalog: cfg.Catalog, List: &catalog.Board{}}
 }
+
+func TestChannelLinkServesThePage(t *testing.T) {
+	t.Parallel()
+	cat := &catalog.Catalog{}
+	cat.Set([]string{"nzad-agilal-1080p"}, map[string]*catalog.Group{"nzad-agilal-1080p": {Name: "NZAD agiLaL 1080p", IDs: []string{"aa"}}})
+	mux := Routes(testAPI(stream.Config{Engine: "http://127.0.0.1:1", Catalog: cat}), access.New(access.Config{}))
+	for _, c := range []struct {
+		path, want string
+		code       int
+	}{
+		{"/nzad-agilal-1080p", "bifrost-app", http.StatusOK},
+		{"/nzad-agilal-1080p?id=0123456789abcdef0123456789abcdef01234567", "bifrost-app", http.StatusOK},
+		{"/no-such-channel", "404 page not found", http.StatusNotFound},
+		{"/no-such-channel?id=0123456789abcdef0123456789abcdef01234567", "404 page not found", http.StatusNotFound},
+		{"/app.js", "api/channels", http.StatusOK},
+		{"/channel/no-such-channel", "unknown channel", http.StatusNotFound},
+	} {
+		t.Run(c.path, func(t *testing.T) {
+			t.Parallel()
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, c.path, nil))
+			if w.Code != c.code || !strings.Contains(w.Body.String(), c.want) {
+				t.Errorf("GET %s: %d %q, want %d with %q", c.path, w.Code, w.Body.String(), c.code, c.want)
+			}
+			if c.code == http.StatusOK && w.Header().Get("X-Frame-Options") != "DENY" {
+				t.Errorf("GET %s is served without the page's headers", c.path)
+			}
+		})
+	}
+}

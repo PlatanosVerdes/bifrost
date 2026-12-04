@@ -42,6 +42,19 @@ func servePage(w http.ResponseWriter, r *http.Request) {
 	webFiles.ServeHTTP(w, r)
 }
 
+// oneSegment is the x of a path /x, which is a page link to one channel unless it is a file of the page.
+func oneSegment(path string) (string, bool) {
+	x := strings.TrimPrefix(path, "/")
+	return x, x != "" && !strings.Contains(x, "/")
+}
+
+// serveChannelPage answers /<slug> with the page itself, which opens that channel's sources.
+func serveChannelPage(w http.ResponseWriter, r *http.Request) {
+	home := r.Clone(r.Context())
+	home.URL.Path = "/"
+	servePage(w, home)
+}
+
 func guarded(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -76,6 +89,15 @@ func Routes(a *API, acc *access.Access) *http.ServeMux {
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if isPage(r.URL.Path) {
 			guarded(servePage)(w, r)
+			return
+		}
+		// Every one-segment path is the page's, so a link the tunnel lets through never reaches the proxy.
+		if slug, ok := oneSegment(r.URL.Path); ok {
+			if a.Catalog.Group(slug) == nil {
+				http.NotFound(w, r)
+				return
+			}
+			guarded(serveChannelPage)(w, r)
 			return
 		}
 		a.Hub.Serve(w, r)

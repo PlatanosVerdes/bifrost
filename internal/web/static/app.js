@@ -5,6 +5,8 @@ import { lang, t, plural } from "./i18n.js";
 document.documentElement.lang = lang;
 
 const REFRESH_MS = 3000;
+// Where the address points: the view by its hash, the channel whose sources are open by its path.
+const located = () => ({ view: location.hash === "#activity" ? "activity" : "channels", route: location.pathname.slice(1) || null });
 
 // Drawn here from the email, so the address never leaves the page: two hues from its hash and the
 // first letter of the user part.
@@ -41,14 +43,17 @@ const kb = (bytes) => Math.round((bytes ?? 0) / 1024);
 // only once it has been under for a while (bifrost's starving flag). A dip to 0.98x is not an alarm.
 const swarmTone = (sw) => sw?.starving ? "short" : sw?.headroom > 0 && sw.headroom < 1 ? "tight" : "";
 
-// Only the speeds take a colour, never the peers.
-const swarm = (sw, speedsOnly = false) => {
-  if (!sw?.sampled_at) return nothing;
+// Pieces of one line, set apart by spacing rather than a separator character.
+const parts = (...items) => items.filter(Boolean).map((x) => html`<span class="part">${x}</span>`);
+
+// The swarm's speeds, only while it is not keeping up.
+const swarm = (sw) => {
+  if (!sw?.sampled_at || !swarmTone(sw)) return [];
   const down = kb(sw.download_bytes_per_second), rate = kb(sw.bitrate_bytes_per_second);
   const title = rate
     ? t("The engine downloads {down} KB/s of a {rate} KB/s stream ({x}x)", { down, rate, x: sw.headroom.toFixed(2) }) + (sw.starving ? t(", short for a while: its buffer is draining") : "")
     : t("Engine download; the bitrate is known after a few seconds of playing");
-  return html` · ${speedsOnly ? nothing : `${plural(sw.peers, "{n} peer", "{n} peers")} · `}<span class=${swarmTone(sw)} title=${title}>${rate ? `${down}/${rate} KB/s` : `${down} KB/s`}</span>${sw.stalls ? ` · ${plural(sw.stalls, "{n} stall", "{n} stalls")}` : ""}`;
+  return [html`<span class=${swarmTone(sw)} title=${title}>${rate ? `${down}/${rate} KB/s` : `${down} KB/s`}</span>`, sw.stalls && plural(sw.stalls, "{n} stall", "{n} stalls")];
 };
 
 function channelState(channel, jellyfin) {
@@ -56,12 +61,13 @@ function channelState(channel, jellyfin) {
     // Who, and the swarm only when it is not keeping up: the rest is on Activity.
     const who = jellyfin.filter((p) => p.channel === channel.name).map((p) => p.user).filter(Boolean).join(", ");
     const sw = channel.playing.swarm;
-    if (channel.playing.waiting) return { tone: "live", text: html`${t("Waiting for the broadcast")} · ${who || plural(channel.playing.viewers, "{n} viewer", "{n} viewers")}` };
-    return { tone: "live", text: html`${t("Playing")} · ${who || plural(channel.playing.viewers, "{n} viewer", "{n} viewers")}${swarmTone(sw) ? swarm(sw, true) : nothing}` };
+    const viewers = who || plural(channel.playing.viewers, "{n} viewer", "{n} viewers");
+    if (channel.playing.waiting) return { tone: "live", text: parts(t("Waiting for the broadcast"), viewers) };
+    return { tone: "live", text: parts(t("Playing"), viewers, ...swarm(sw)) };
   }
   const o = channel.last_open;
   if (!o) return { tone: "none", text: t("Not opened yet") };
-  if (o.outcome === "playing") return { tone: "played", text: `${t(o.device ? "Played at {time} on {device}" : "Played at {time}", { time: hhmm(o.at), device: o.device })} · ${t("first video in {s}", { s: secs(o.seconds) })}` };
+  if (o.outcome === "playing") return { tone: "played", text: parts(t(o.viewer ? "Played at {time} on {device}" : "Played at {time}", { time: hhmm(o.at), device: o.viewer?.user || o.viewer?.device }), t("first video in {s}", { s: secs(o.seconds) })) };
   if (o.outcome === "gave_up") return { tone: "bad", text: t("No source played at {time} ({s})", { time: hhmm(o.at), s: secs(o.seconds) }) };
   return { tone: "warn", text: t("Left before it started at {time} ({s})", { time: hhmm(o.at), s: secs(o.seconds) }) };
 }
@@ -93,6 +99,16 @@ const base = css`
     animation: scan 1.4s linear infinite; }
   @keyframes scan { from { background-position: 125% 0; } to { background-position: -125% 0; } }
   @media (prefers-reduced-motion: reduce) { img.fresh, .scan::after { animation: none; } }
+  dialog.zoom { max-width: none; max-height: none; padding: 0; border: 0; background: none; overflow: visible; cursor: zoom-out; }
+  dialog.zoom::backdrop { background: rgba(0, 0, 0, .8); }
+  dialog.zoom img { display: block; width: min(960px, calc(100vw - 32px), calc((100dvh - 88px) * 16 / 9)); max-height: calc(100dvh - 88px); object-fit: contain; border-radius: 10px; }
+  dialog.zoom p { margin: 8px 0 0; font-size: 12px; color: #c9cddc; cursor: auto; }
+  dialog.zoom .back { position: absolute; top: 8px; left: 8px; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px;
+    color: #fff; background: rgba(0, 0, 0, .45); cursor: pointer; opacity: .8; }
+  dialog.zoom .back:hover, dialog.zoom .back:focus-visible { opacity: 1; background: rgba(0, 0, 0, .65); }
+  dialog.zoom .back:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  dialog.zoom .back svg { width: 18px; height: 18px; }
+  .part + .part { margin-left: .75em; }
   .toast { position: fixed; inset: auto; margin: 0; left: max(16px, env(safe-area-inset-left, 0px)); bottom: max(16px, env(safe-area-inset-bottom, 0px)); z-index: 10;
     max-width: min(420px, calc(100vw - 32px)); display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; font-size: 13px;
     background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 40px rgba(0, 0, 0, .35);
@@ -113,6 +129,16 @@ const progress = (done, total) => `--done: ${Math.min(100, Math.round((100 * (do
 const noPicture = svg`<svg class="none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4M4 4l16 16"/></svg>`;
 // Went back to play a stretch again in the last 15 minutes, as bifrost ranks it.
 const looping = (x) => x.loops > 0 && Date.now() - Date.parse(x.looped_at) < 15 * 60 * 1000;
+// One entry per format with its first language, the player's default, and a count of the others: "AAC stereo spa +3".
+const audioFacts = (audio) => {
+  const tracks = [...new Set(audio.split(", "))], formats = new Map();
+  for (const track of tracks) {
+    const [, format, language] = track.match(/^(.*?)(?: \((\w+)\))?$/);
+    formats.set(format, [...formats.get(format) ?? [], ...language ? [language] : []]);
+  }
+  const short = [...formats].map(([format, langs]) => [format, langs[0], langs.length > 1 ? `+${langs.length - 1}` : ""].filter(Boolean).join(" "));
+  return html`<span class="aud" title=${tracks.join(", ")}>${short.join(", ")}</span>`;
+};
 const percent = (share) => Math.round(share * 100);
 const dead = (x) => x.outcome === "failed";
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -132,14 +158,29 @@ class Toasts {
         ? html`<button class="act" @click=${() => { const run = n.action.run; this.close(); run(); }}>${n.action.label}</button>` : nothing}<button aria-label=${t("Dismiss")} @click=${() => this.close()}>✕</button></div>`;
   }
 }
+const openSheet = (from, slug) => from.dispatchEvent(new CustomEvent("sheet", { detail: slug, bubbles: true, composed: true }));
 const toast = (from, text, action) => from.dispatchEvent(new CustomEvent("toast", { detail: { text, action }, bubbles: true, composed: true }));
 const playIcon = svg`<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/></svg>`;
 const spinner = svg`<svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9"/></svg>`;
 const eyeOff = svg`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.6 5.1A10 10 0 0 1 12 5c6 0 9.5 7 9.5 7a17 17 0 0 1-2.4 3.3M6.6 6.6A16 16 0 0 0 2.5 12s3.5 7 9.5 7a9.6 9.6 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18"/></svg>`;
 const trash = svg`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>`;
 
+const backArrow = svg`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 18l-6-6 6-6"/></svg>`;
+
+// A picture over whatever opened it; the arrow, Esc or a click anywhere but its caption go back.
+async function enlarge(host, zoom) {
+  host.zoom = zoom;
+  await host.updateComplete;
+  host.renderRoot.querySelector("dialog.zoom")?.showModal();
+}
+const enlarged = (host, caption) => host.zoom
+  ? html`<dialog class="zoom" aria-label=${host.zoom.alt} @click=${(e) => e.currentTarget.close()} @close=${() => { host.zoom = null; }}>
+    <img src=${host.zoom.src} alt=${host.zoom.alt}><button class="back" title=${t("Back")} aria-label=${t("Back")}>${backArrow}</button>
+    ${caption ? html`<p @click=${(e) => e.stopPropagation()}>${caption}</p>` : nothing}</dialog>`
+  : nothing;
+
 class SourcePicker extends LitElement {
-  static properties = { channel: { attribute: false }, reload: { attribute: false }, count: { type: Boolean }, pick: { state: true }, zoom: { state: true }, edit: { state: true }, check: { state: true }, opened: { state: true } };
+  static properties = { channel: { attribute: false }, reload: { attribute: false }, count: { type: Boolean }, open: { type: Boolean }, pick: { state: true }, zoom: { state: true }, edit: { state: true }, check: { state: true }, opened: { state: true } };
   static styles = [base, css`
     :host { display: inline; }
     .link:focus-visible, .x:focus-visible, .ctl:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -148,7 +189,7 @@ class SourcePicker extends LitElement {
     .ctl { font: inherit; font-size: 12px; color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); border: 0; border-radius: 6px; padding: 2px 8px; cursor: pointer; white-space: nowrap; }
     .ctl:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
     .ctl:disabled { color: var(--muted); background: var(--chip); opacity: .7; cursor: default; }
-    dialog { width: min(560px, calc(100vw - 32px)); border: 1px solid var(--line); border-radius: 14px; padding: 0; background: var(--surface); color: var(--ink); box-shadow: 0 20px 60px rgba(0, 0, 0, .35); }
+    dialog.sources { width: min(560px, calc(100vw - 32px)); border: 1px solid var(--line); border-radius: 14px; padding: 0; background: var(--surface); color: var(--ink); box-shadow: 0 20px 60px rgba(0, 0, 0, .35); }
     dialog::backdrop { background: rgba(0, 0, 0, .45); }
     .sheet { position: relative; padding: 18px; outline: 0; }
     dialog h3 { margin: 0 32px 2px 0; font-size: 14px; text-transform: none; letter-spacing: 0; color: var(--ink); display: block; }
@@ -165,8 +206,11 @@ class SourcePicker extends LitElement {
     .line .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .line span.thumb { background: var(--stripes); color: var(--muted); }
     .line .thumb svg.none { width: 22px; height: 22px; opacity: .8; }
-    .line .info { grid-column: 2 / 3; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
-    .info > * + * { margin-left: 10px; }
+    .line .info { grid-column: 2 / 3; display: flex; gap: 0 10px; min-width: 0; white-space: nowrap; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .info > * { flex: none; }
+    .info > .aud { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+    /* On a phone the facts wrap rather than squeeze the audio to nothing. */
+    @media (max-width: 520px) { .line .info { flex-wrap: wrap; } }
     .id { font-family: var(--font-data); font-size: 11px; color: var(--muted); margin-left: 8px; user-select: all; }
     .acts { display: flex; gap: 6px; justify-self: center; }
     .onair { position: absolute; left: 5px; bottom: 5px; display: inline-flex; align-items: flex-end; gap: 2px; padding: 3px 6px 3px 5px; border-radius: 4px;
@@ -200,13 +244,11 @@ class SourcePicker extends LitElement {
       clip-path: inset(0 calc(100% - var(--done)) 0 0); transition: clip-path .6s ease-out; }
     @media (prefers-reduced-motion: reduce) { .bar::before { transition: none; } }
     .hid { margin: 8px 0 0; font-size: 12px; }
+    .line .name b { white-space: nowrap; }
     .line .name .eye { display: inline-flex; margin-left: 6px; vertical-align: -2px; color: var(--muted); }
     .line .name .eye svg { width: 14px; height: 14px; }
     .removed { margin-top: 12px; font-size: 12px; color: var(--muted); }
     .removed summary { cursor: pointer; margin-bottom: 8px; }
-    .zoom { position: absolute; inset: 0; background: var(--surface); border-radius: 14px; padding: 18px; display: flex; flex-direction: column; gap: 8px; cursor: zoom-out; }
-    .zoom img { width: 100%; border-radius: 8px; display: block; }
-    .zoom p { margin: 0; }
     .x { position: absolute; top: 12px; right: 12px; font: inherit; font-size: 14px; line-height: 1; color: var(--muted); background: var(--chip); border: 0; border-radius: 6px; padding: 5px 8px; cursor: pointer; }
     .tag { font-size: 11px; font-weight: 600; border-radius: 5px; padding: 1px 7px; margin-left: 6px; color: var(--muted); background: var(--chip); }
     .tag.on { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
@@ -216,7 +258,7 @@ class SourcePicker extends LitElement {
 
   // A modal dialog makes everything outside it inert, so while the sheet is open its toasts show inside it.
   say(text, action) {
-    if (this.renderRoot.querySelector("dialog")?.open) this.toasts.show({ text, action });
+    if (this.renderRoot.querySelector("dialog.sources")?.open) this.toasts.show({ text, action });
     else toast(this, text, action);
   }
 
@@ -225,7 +267,8 @@ class SourcePicker extends LitElement {
     this.places = new Map([...this.renderRoot?.querySelectorAll?.("li.line[data-id]") ?? []].map((li) => [li.dataset.id, li.getBoundingClientRect().top]));
   }
 
-  updated() {
+  updated(changed) {
+    if (changed.has("open")) this.open ? this.show() : this.renderRoot.querySelector("dialog.sources")?.close();
     if (!this.places?.size || calm()) return;
     for (const li of this.renderRoot.querySelectorAll("li.line[data-id]")) {
       const was = this.places.get(li.dataset.id), dy = was == null ? 0 : was - li.getBoundingClientRect().top;
@@ -237,7 +280,10 @@ class SourcePicker extends LitElement {
   async show() {
     this.opened = true;
     await this.updateComplete;
-    this.renderRoot.querySelector("dialog").showModal();
+    const sheet = this.renderRoot.querySelector("dialog.sources");
+    if (sheet.open) return;
+    sheet.showModal();
+    openSheet(this, this.channel.slug);
   }
 
   async choose(x) {
@@ -252,7 +298,7 @@ class SourcePicker extends LitElement {
       }
       await this.reload?.();
       this.pick = { done: x.n };
-      this.renderRoot.querySelector("dialog")?.close();
+      this.renderRoot.querySelector("dialog.sources")?.close();
       setTimeout(() => { this.pick = null; }, 4000);
     } catch (e) {
       this.pick = { id: x.id, error: e.message };
@@ -310,7 +356,7 @@ class SourcePicker extends LitElement {
     const cls = `thumb ${scanning ? "scan" : ""}`;
     if (!known(x.thumb_at)) return html`<span class=${cls} title=${scanning ? t("Checking") : t("No picture yet: Check sources or play it")}>${noPicture}${onair}</span>`;
     const src = thumbSrc(x.id, x.thumb_at);
-    return html`<button class=${cls} aria-label=${t("Enlarge the picture of {id}", { id: x.id.slice(0, 8) })} @click=${() => { this.zoom = { ...x, src }; }}>${keyed(src, html`<img class="fresh" src=${src} alt="" loading="lazy">`)}${onair}</button>`;
+    return html`<button class=${cls} aria-label=${t("Enlarge the picture of {id}", { id: x.id.slice(0, 8) })} @click=${() => enlarge(this, { ...x, src, alt: t("Picture of {id}", { id: x.id.slice(0, 8) }) })}>${keyed(src, html`<img class="fresh" src=${src} alt="" loading="lazy">`)}${onair}</button>`;
   }
 
   // Numbered in the playlist's order, so a source keeps its number whichever plays.
@@ -328,8 +374,8 @@ class SourcePicker extends LitElement {
     const tone = x.headroom == null ? "" : swarmTone({ headroom: x.headroom }) || "quick";
     const loops = looping(x) ? html`<span class="warn" title=${t("It went back to play a stretch again; bifrost drops the repeat and tries this source after the rest")}>${plural(x.loops, "{n} loop", "{n} loops")}</span>` : "";
     const bits = [kept, air, x.outcome === "failed" ? html`<span class="bad">${t("Failed")}</span>` : "", loops, x.headroom != null ? html`<span class=${tone}>${x.headroom.toFixed(2)}x</span>` : "",
-      x.height ? `${x.height}p` : "", x.audio, x.peers != null ? plural(x.peers, "{n} peer", "{n} peers") : "", hhmm(x.seen_at)].filter(Boolean);
-    return bits.map((b) => html`<span>${b}</span>`);
+      x.height ? `${x.height}p` : "", x.audio ? audioFacts(x.audio) : "", x.peers != null ? plural(x.peers, "{n} peer", "{n} peers") : "", hhmm(x.seen_at)].filter(Boolean);
+    return bits.map((b) => typeof b === "string" ? html`<span>${b}</span>` : b);
   }
 
   quick() {
@@ -349,7 +395,7 @@ class SourcePicker extends LitElement {
 
   sheet(c, live) {
     const pick = this.pick, pending = pick?.id && !pick.error;
-    return html`<dialog aria-label=${t("Sources of {name}", { name: c.name })} @click=${(e) => { if (e.target === e.currentTarget) e.target.close(); }} @close=${() => { this.zoom = null; this.toasts.close(); }}>
+    return html`<dialog class="sources" aria-label=${t("Sources of {name}", { name: c.name })} @click=${(e) => { if (e.target === e.currentTarget) e.target.close(); }} @close=${() => { this.zoom = null; this.toasts.close(); openSheet(this, null); }}>
       <div class="sheet" tabindex="-1" autofocus><button class="x" aria-label=${t("Close")} @click=${(e) => e.target.closest("dialog").close()}>✕</button><h3>${c.name}</h3><div class="head"><p>${live ? t("Pick a source for this channel. Everyone watching it switches too.") : t("Not playing now: a source can be picked while it plays.")}</p>${this.surveyNote()}</div>
         <ul class="panel">${this.ranked().map((x, i) => {
           const on = x.id === c.playing?.source, mine = pick?.id === x.id, edit = this.edit?.id === x.id ? this.edit : null;
@@ -369,8 +415,8 @@ class SourcePicker extends LitElement {
               <span class="acts"><button class="ctl" ?disabled=${edit} @click=${() => this.block(x, false)}>${t("Restore")}</button></span>
               <span class="info">${this.facts(x)}</span></li>`;
           })}</ul></details>` : nothing}
-        ${this.zoom ? html`<div class="zoom" @click=${() => { this.zoom = null; }}><img src=${this.zoom.src} alt=${t("Picture of {id}", { id: this.zoom.id.slice(0, 8) })}><p class="muted"><span class="id" title=${this.zoom.id}>${this.zoom.id}</span> ${hhmm(this.zoom.thumb_at)}</p></div>` : nothing}${this.toasts.view(false)}</div>
-    </dialog>`;
+        ${this.toasts.view(false)}</div>
+    </dialog>${enlarged(this, this.zoom && parts(html`<span class="id" title=${this.zoom.id}>${this.zoom.id}</span>`, hhmm(this.zoom.thumb_at)))}`;
   }
 }
 customElements.define("source-picker", SourcePicker);
@@ -383,18 +429,16 @@ class ChannelGroup extends LitElement {
     ul { list-style: none; margin: 0 0 0 -4px; padding: 0 4px; overflow-y: auto; min-height: 0; flex: 1; scrollbar-width: thin; }
     li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 2px 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
     li:first-child { border-top: 0; }
-    .name { font-weight: 600; font-size: 14px; min-width: 0; }
+    .name { font: inherit; font-weight: 600; font-size: 14px; min-width: 0; text-align: left; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+    .name:hover, .name:focus-visible { text-decoration: underline; text-decoration-color: var(--muted); text-underline-offset: 3px; }
+    .name:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
     .state { grid-column: 2 / 4; font-size: 12px; color: var(--muted); }
     .state.played, .state.warn, .state.live { color: var(--muted); }
     .air { grid-column: 2 / 4; font-size: 12px; color: var(--ink); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .src { color: var(--muted); }
   `];
 
-  static properties = { name: {}, channels: { attribute: false }, jellyfin: { attribute: false }, reload: { attribute: false } };
-
-  count(c) {
-    return html`<button class="src" aria-haspopup="dialog" @click=${(e) => e.target.closest("li").querySelector("source-picker").show()}>${plural(c.ids.length, "{n} source", "{n} sources")}</button>`;
-  }
+  static properties = { name: {}, channels: { attribute: false }, jellyfin: { attribute: false }, reload: { attribute: false }, route: {} };
 
   render() {
     return html`<section class="card">
@@ -403,10 +447,10 @@ class ChannelGroup extends LitElement {
         const st = channelState(c, this.jellyfin);
         return html`<li>
           <i class="dot ${st.tone}" aria-hidden="true"></i>
-          <span class="name">${c.name}</span>
-          ${this.count(c)}
-          ${c.now ? html`<span class="air" title=${t("{title}, until {time}", { title: c.now.title, time: hhmm(c.now.stop) })}>${c.now.title} · ${t("until {time}", { time: hhmm(c.now.stop) })}</span>` : nothing}
-          <span class="state ${st.tone === "none" ? "" : st.tone}">${st.text}<source-picker .channel=${c} .reload=${this.reload}></source-picker></span>
+          <button class="name" aria-haspopup="dialog" @click=${() => openSheet(this, c.slug)}>${c.name}</button>
+          <button class="src" aria-haspopup="dialog" @click=${() => openSheet(this, c.slug)}>${plural(c.ids.length, "{n} source", "{n} sources")}</button>
+          ${c.now ? html`<span class="air" title=${t("{title}, until {time}", { title: c.now.title, time: hhmm(c.now.stop) })}>${parts(c.now.title, t("until {time}", { time: hhmm(c.now.stop) }))}</span>` : nothing}
+          <span class="state ${st.tone === "none" ? "" : st.tone}">${st.text}<source-picker .channel=${c} .reload=${this.reload} .open=${c.slug === this.route}></source-picker></span>
         </li>`;
       })}</ul>
     </section>`;
@@ -415,7 +459,7 @@ class ChannelGroup extends LitElement {
 customElements.define("channel-group", ChannelGroup);
 
 class ChannelBoard extends LitElement {
-  static properties = { channels: { attribute: false }, jellyfin: { attribute: false }, reload: { attribute: false }, query: { state: true }, first: { state: true } };
+  static properties = { channels: { attribute: false }, jellyfin: { attribute: false }, reload: { attribute: false }, route: {}, query: { state: true }, first: { state: true } };
   static styles = [base, css`
     .tools { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 14px; }
     input { font: inherit; font-size: 14px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 10px; padding: 8px 12px; width: min(100%, 300px); }
@@ -458,7 +502,7 @@ class ChannelBoard extends LitElement {
         </div>
       </div>
       ${groups.length
-        ? html`<div class="groups">${groups.map((g) => html`<channel-group .name=${g.name} .channels=${g.channels} .jellyfin=${this.jellyfin} .reload=${this.reload}></channel-group>`)}</div>`
+        ? html`<div class="groups">${groups.map((g) => html`<channel-group .name=${g.name} .channels=${g.channels} .jellyfin=${this.jellyfin} .reload=${this.reload} .route=${this.route}></channel-group>`)}</div>`
         : html`<p class="empty">${this.channels.length ? t("No channel matches.") : t("No channel list yet.")}</p>`}`;
   }
 }
@@ -488,9 +532,6 @@ class ActivityView extends LitElement {
       background: var(--stripes); }
     .shot.empty svg { width: 32px; height: 32px; opacity: .8; }
     .shot .at { position: absolute; left: 8px; bottom: 8px; font-family: var(--font-data); font-size: 11px; color: #fff; background: rgba(0, 0, 0, .6); border-radius: 5px; padding: 1px 6px; }
-    dialog.zoom { width: min(960px, calc(100vw - 32px)); padding: 0; border: 0; border-radius: 12px; background: #000; cursor: zoom-out; }
-    dialog.zoom::backdrop { background: rgba(0, 0, 0, .7); }
-    dialog.zoom img { width: 100%; display: block; }
     .duo { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); }
     .big { display: flex; gap: 22px; flex-wrap: wrap; margin-bottom: 10px; }
     .big b { display: block; font-family: var(--font-display); font-weight: 500; font-size: 28px; line-height: 1.1; font-variant-numeric: tabular-nums; }
@@ -530,13 +571,7 @@ class ActivityView extends LitElement {
   shot(st) {
     if (!known(st.thumb_at)) return html`<div class="shot empty">${noPicture}<span>${t("No picture yet, it shows some 20 s after the source starts")}</span></div>`;
     const src = thumbSrc(st.source, st.thumb_at), alt = t("What {channel} showed at {time}", { channel: st.channel, time: hhmm(st.thumb_at) });
-    return html`<button class="shot" aria-label=${t("Enlarge: {alt}", { alt })} @click=${() => this.enlarge({ src, alt })}>${keyed(src, html`<img class="fresh" src=${src} alt="">`)}<span class="at">${hhmm(st.thumb_at)}</span></button>`;
-  }
-
-  async enlarge(zoom) {
-    this.zoom = zoom;
-    await this.updateComplete;
-    this.renderRoot.querySelector("dialog.zoom")?.showModal();
+    return html`<button class="shot" aria-label=${t("Enlarge: {alt}", { alt })} @click=${() => enlarge(this, { src, alt })}>${keyed(src, html`<img class="fresh" src=${src} alt="">`)}<span class="at">${hhmm(st.thumb_at)}</span></button>`;
   }
 
   screen(on) {
@@ -559,7 +594,7 @@ class ActivityView extends LitElement {
     return html`<div class="stream">${this.shot(st)}<div class="body"><div class="title">
       <b>${st.channel}</b>${jf ? (transcoding
         ? html`<span class="tag trans" title=${t("Jellyfin re-encodes the video on the Pi")}>${t("Re-encoding")}</span>`
-        : html`<span class="tag copy" title=${t("Jellyfin passes the video through untouched")}>${t("Direct")}</span>`) : nothing}${transcoding && jf.speed && jf.speed < 0.95 ? html`<span class="tag slow" title=${t("Jellyfin's re-encode against live: below 1x the picture stalls")}>${t("Falling behind")} · ${jf.speed.toFixed(2)}x</span>` : nothing}${st.probing ? html`<span class="tag probe" title=${t("Measuring another source of the channel next to this one, to move to it if it is clearly better")}>${t("Trying {id}…", { id: st.probing_source.slice(0, 8) })}</span>` : nothing}
+        : html`<span class="tag copy" title=${t("Jellyfin passes the video through untouched")}>${t("Direct")}</span>`) : nothing}${transcoding && jf.speed && jf.speed < 0.95 ? html`<span class="tag slow" title=${t("Jellyfin's re-encode against live: below 1x the picture stalls")}>${parts(t("Falling behind"), `${jf.speed.toFixed(2)}x`)}</span>` : nothing}${st.probing ? html`<span class="tag probe" title=${t("Measuring another source of the channel next to this one, to move to it if it is clearly better")}>${t("Trying {id}…", { id: st.probing_source.slice(0, 8) })}</span>` : nothing}
       ${st.now ? html`<p class="air">${st.now.title} <span>${t(st.next ? "until {time}, then {next}" : "until {time}", { time: hhmm(st.now.stop), next: st.next?.title })}</span></p>` : nothing}
     </div>
     <div class="facts">
@@ -580,7 +615,7 @@ class ActivityView extends LitElement {
       leftOpen > 0 ? html`<li class="muted">${t("Left open by Jellyfin, closes by itself")}</li>` : ""].filter(Boolean);
     if (!watchers.length && !external) return html`<div class="fact"><span class="lbl">${t("Watching")}</span>${t("Nobody")}${leftOpen ? html`<span class="sub">${t("Left open by Jellyfin, closes by itself")}</span>` : nothing}</div>`;
     // One line per device: the same user on two screens is two lines, not one name.
-    return html`<div class="fact"><span class="lbl">${t("Watching")}</span><ul class="devices">${watchers.map((w) => html`<li>${w.user || w.device}<span class="sub">${[w.device, w.client].filter(Boolean).join(" · ")}</span></li>`)}${notes}</ul></div>`;
+    return html`<div class="fact"><span class="lbl">${t("Watching")}</span><ul class="devices">${watchers.map((w) => html`<li>${w.user || w.device}<span class="sub">${parts(w.device, w.client)}</span></li>`)}${notes}</ul></div>`;
   }
 
   // The headroom bar is the loud thing on the card: the tick is what the stream needs (1x), the bar fills to 1.5x.
@@ -590,7 +625,7 @@ class ActivityView extends LitElement {
     const fill = rate ? Math.min(sw.headroom / 1.5, 1) * 100 : 0;
     return html`<div class="fact"><span class="lbl">${t("Swarm")}</span>${plural(sw.peers, "{n} peer", "{n} peers")}
       ${rate ? html`<div class="gauge ${tone}" role="img" aria-label=${t("{x} times what the stream needs", { x: sw.headroom.toFixed(2) })}><i style="width:${fill}%"></i></div>
-        <span class="sub ${tone}">${t("{down} KB/s of {rate} needed", { down, rate })} · ${sw.headroom.toFixed(2)}x${tone === "short" ? t(", buffer draining") : ""}</span>`
+        <span class="sub ${tone}">${parts(t("{down} KB/s of {rate} needed", { down, rate }), `${sw.headroom.toFixed(2)}x${tone === "short" ? t(", buffer draining") : ""}`)}</span>`
         : html`<span class="sub">${t("{down} KB/s, bitrate known in a few seconds", { down })}</span>`}
       ${sw.stalls ? html`<span class="sub">${plural(sw.stalls, "{n} stall", "{n} stalls")}</span>` : nothing}</div>`;
   }
@@ -603,7 +638,7 @@ class ActivityView extends LitElement {
       e.target.textContent = t("Link copied");
       setTimeout(() => { e.target.textContent = `${id.slice(0, 8)}…`; }, 1500);
     };
-    return html`<button class="source mono" title=${t("{id} · click to copy a link VLC can play", { id })} @click=${copy}>${id.slice(0, 8)}…</button>`;
+    return html`<button class="source mono" title=${t("{id}\nClick to copy a link VLC can play", { id })} @click=${copy}>${id.slice(0, 8)}…</button>`;
   }
 
   recent() {
@@ -615,7 +650,7 @@ class ActivityView extends LitElement {
       const res = r.outcome === "playing" ? secs(r.seconds) : r.outcome === "gave_up" ? t("No video") : t("Left early");
       const title = t(r.outcome === "playing" ? "first video after {s}" : "gave up after {s}", { s: secs(r.seconds) });
       return html`<li><span class="at">${hhmm(r.at)}</span><span class="ch">${r.channel}</span><span class="res ${tone || "muted"}" title=${title}>${res}</span>
-        ${r.device ? html`<span class="dev">${r.device}</span>` : nothing}</li>`;
+        ${r.viewer ? html`<span class="dev">${parts(r.viewer.user, r.viewer.device, r.viewer.client)}</span>` : nothing}</li>`;
     });
   }
 
@@ -634,13 +669,13 @@ class ActivityView extends LitElement {
     return html`
       <h2 class="first">${t("Now")}</h2>
       <section class="card">${this.now()}</section>
-      ${this.zoom ? html`<dialog class="zoom" aria-label=${this.zoom.alt} @click=${(e) => e.currentTarget.close()} @close=${() => { this.zoom = null; }}><img src=${this.zoom.src} alt=${this.zoom.alt}></dialog>` : nothing}
+      ${enlarged(this)}
       <div class="duo">
         <div><h2>${t("Recent opens")}</h2><section class="card"><ul class="scroller">${this.recent()}</ul></section></div>
         <div><h2>${t("List and guide")}</h2><section class="card">
           <div class="big"><div><b>${l.channels ?? "–"}</b><span>${t("channels")}</span></div><div><b>${l.sources ?? "–"}</b><span>${t("sources")}</span></div><div><b>${g.channels ?? "–"}</b><span>${t("with guide")}</span></div></div>
           <dl>
-            <dt>${t("List")}</dt><dd>${known(l.last_change) ? t("read {ago}; changed {changed}", { ago: ago(l.last_read), changed: ago(l.last_change) }) : t("read {ago}", { ago: ago(l.last_read) })}${l.error ? html` · <span class="bad">${l.error}</span>` : nothing}</dd>
+            <dt>${t("List")}</dt><dd>${parts(known(l.last_change) ? t("read {ago}; changed {changed}", { ago: ago(l.last_read), changed: ago(l.last_change) }) : t("read {ago}", { ago: ago(l.last_read) }), l.error && html`<span class="bad">${l.error}</span>`)}</dd>
             <dt>${t("Guide")}</dt><dd>${g.bytes ? t("{kb} KB for {n} channels", { kb: Math.round(g.bytes / 1024), n: g.channels }) : t("not cut yet")}</dd>
             <dt>Jellyfin</dt>${j.last_code
               ? j.last_code === 204
@@ -737,7 +772,7 @@ class ShareDialog extends LitElement {
     const i = this.data.invites?.[email];
     if (!i) return nothing;
     const date = new Date(i.at).toLocaleDateString([], { day: "numeric", month: "short" });
-    return html`<small>${i.by === this.access.me?.toLowerCase() ? t("invited by you · {date}", { date }) : t("invited by {by} · {date}", { by: i.by, date })}</small>`;
+    return html`<small>${parts(i.by === this.access.me?.toLowerCase() ? t("invited by you") : t("invited by {by}", { by: i.by }), date)}</small>`;
   }
 
   members(group) {
@@ -745,7 +780,7 @@ class ShareDialog extends LitElement {
     const me = this.access.me?.toLowerCase(), owners = this.data.owners ?? [], admins = this.data.admins ?? [];
     const isAdmin = (m) => owners.includes(m) || admins.includes(m);
     return group.members.map((m) => html`<li>${avatar(m)}
-      <span class="who">${m}${m === me ? html`<small>${t("you · admin")}</small>` : this.invited(m)}</span>
+      <span class="who">${m}${m === me ? html`<small>${parts(t("you"), t("admin"))}</small>` : this.invited(m)}</span>
       ${group.editable && m !== me ? html`${owners.includes(m)
         ? html`<span class="fixed" title=${t("Set in bifrost's settings")}>${t("Admin")}</span>`
         : html`<select class="role" aria-label=${t("Role of {email}", { email: m })} ?disabled=${this.busy} @change=${(e) => this.change("PATCH", { email: m, role: e.target.value })}>
@@ -786,7 +821,7 @@ class ShareDialog extends LitElement {
             <button class="btn ${a.joinable ? "" : "primary"}" ?disabled=${this.busy}>${t("Add")}</button></form>
           <p class="hint">${t("They must sign in with this exact address. Separate several with commas.")}</p>`
         : html`<p class="hint">${t("No list here can be edited from bifrost: each one may also let people into something else.")}</p>`}
-      ${a.groups.map((g) => html`<h4>${g.editable ? t("Members") : t("{name} · managed elsewhere", { name: g.name })}</h4><ul>${this.members(g)}</ul>`)}
+      ${a.groups.map((g) => html`<h4>${g.editable ? t("Members") : parts(g.name, t("managed elsewhere"))}</h4><ul>${this.members(g)}</ul>`)}
       ${editable ? html`<p class="hint">${t("Removing someone stops new sign-ins at once; a page they already have open keeps working until their session ends (up to a day).")}</p>` : nothing}`}
       ${this.error ? html`<p class="err" role="alert">${this.error}</p>` : nothing}
     </dialog>`;
@@ -795,7 +830,7 @@ class ShareDialog extends LitElement {
 customElements.define("share-dialog", ShareDialog);
 
 class BifrostApp extends LitElement {
-  static properties = { status: { state: true }, channels: { state: true }, view: { state: true }, reachable: { state: true }, access: { state: true } };
+  static properties = { status: { state: true }, channels: { state: true }, view: { state: true }, route: { state: true }, reachable: { state: true }, access: { state: true } };
   static styles = [base, css`
     .wrap { max-width: 1080px; margin: 0 auto; padding-block: 22px 48px;
       padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
@@ -834,9 +869,19 @@ class BifrostApp extends LitElement {
   constructor() {
     super();
     this.status = null; this.channels = []; this.reachable = true; this.access = null;
-    this.view = location.hash === "#activity" ? "activity" : "channels";
+    Object.assign(this, located());
     this.toasts = new Toasts(this);
     this.addEventListener("toast", (e) => this.notify(e.detail));
+    this.addEventListener("sheet", (e) => this.follow(e.detail));
+  }
+
+  // The address follows the sheet: an open channel is at /<slug>, and closing it goes back to where it was opened.
+  follow(slug) {
+    if (slug === this.route) return;
+    if (slug) history.pushState({ sheet: true }, "", `/${slug}${location.hash}`);
+    else if (history.state?.sheet) history.back();
+    else history.replaceState(null, "", `/${location.hash}`);
+    this.route = slug;
   }
 
   // A popover, so it shows above the source picker's modal dialog too.
@@ -850,8 +895,14 @@ class BifrostApp extends LitElement {
 
   connectedCallback() {
     super.connectedCallback();
-    this.onHash = () => { this.view = location.hash === "#activity" ? "activity" : "channels"; };
-    window.addEventListener("hashchange", this.onHash);
+    this.onLocation = () => {
+      const { view, route } = located();
+      // Each view starts at the top, or the scroll kept from the other one leaves the header elsewhere.
+      if (view !== this.view) scrollTo(0, 0);
+      Object.assign(this, { view, route });
+    };
+    window.addEventListener("hashchange", this.onLocation);
+    window.addEventListener("popstate", this.onLocation);
     this.refresh();
     fetch("api/access").then((r) => r.ok ? r.json() : null).then((a) => { this.access = a; }).catch(() => {});
     // Only while the page is in view, and at once on coming back, so a hidden tab costs the Pi nothing.
@@ -862,7 +913,8 @@ class BifrostApp extends LitElement {
 
   disconnectedCallback() {
     super.disconnectedCallback();
-    window.removeEventListener("hashchange", this.onHash);
+    window.removeEventListener("hashchange", this.onLocation);
+    window.removeEventListener("popstate", this.onLocation);
     clearInterval(this.timer);
     document.removeEventListener("visibilitychange", this.onVisible);
   }
@@ -872,6 +924,7 @@ class BifrostApp extends LitElement {
       const [status, channels] = await Promise.all([
         fetch("api/status").then((r) => r.json()), fetch("api/channels").then((r) => r.json())]);
       this.status = status; this.channels = channels.channels || []; this.reachable = true;
+      if (this.route && !this.channels.some((c) => c.slug === this.route)) this.follow(null);
     } catch {
       this.reachable = false;
     }
@@ -897,7 +950,7 @@ class BifrostApp extends LitElement {
     const tab = (id, label) => html`<a href="#${id}" aria-current=${this.view === id ? "page" : nothing}>${label}</a>`;
     return html`<div class="wrap">
       <header>
-        <div class="brand"><p class="word">bifrost</p><span class="muted">${s?.name ?? ""} · ${location.host}</span></div>
+        <div class="brand"><p class="word">bifrost</p><span class="muted">${parts(s?.name, location.host)}</span></div>
         <div class="right">
           <span class="chip">${s?.version ?? "…"}</span>
           <span class="pill" title=${health} role="status" aria-label=${health}><span class="dot ${healthy ? "ok pulse" : s || !this.reachable ? "bad" : "none"}"></span>${healthy ? nothing : health}</span>
@@ -921,7 +974,7 @@ class BifrostApp extends LitElement {
       </div>
       ${this.view === "activity"
         ? html`<activity-view .status=${s} .channels=${this.channels} .reload=${() => this.refresh()}></activity-view>`
-        : html`<channel-board .channels=${this.channels} .jellyfin=${s?.jellyfin_playing || []} .reload=${() => this.refresh()}></channel-board>`}
+        : html`<channel-board .channels=${this.channels} .jellyfin=${s?.jellyfin_playing || []} .reload=${() => this.refresh()} .route=${this.route}></channel-board>`}
       <share-dialog .access=${this.access} heading="bifrost ${s?.name ?? ""}"></share-dialog>
       ${this.toasts.view(true)}
       <p class="note">${t("Nothing on this page opens a channel: states come from real opens since bifrost last started, and from what Jellyfin reports about its own sessions. A channel with several sources skips a dead one by itself. Refreshes every 3 s while in view.")}</p>

@@ -69,6 +69,7 @@ const es = {
   "Switch to best": "Cambiar a la mejor",
   "Sources of {name}": "Fuentes de {name}",
   "Close": "Cerrar",
+  "Back": "Atrás",
   "Pick a source for this channel. Everyone watching it switches too.": "Elige una fuente para este canal. Todos los que lo estén viendo cambian también.",
   "Not playing now: a source can be picked while it plays.": "No se está reproduciendo: podrás elegir fuente mientras se emita.",
   "On air": "En emisión",
@@ -128,7 +129,7 @@ const es = {
   ", buffer draining": ", el búfer se vacía",
   "{down} KB/s, bitrate known in a few seconds": "{down} KB/s; el bitrate se sabrá en unos segundos",
   "Link copied": "Enlace copiado",
-  "{id} · click to copy a link VLC can play": "{id} · haz clic para copiar un enlace que VLC puede reproducir",
+  "{id}\nClick to copy a link VLC can play": "{id}\nHaz clic para copiar un enlace que VLC puede reproducir",
   "No opens since bifrost started.": "Ninguna apertura desde que arrancó bifrost.",
   "No video": "Sin imagen",
   "Left early": "Cerrado antes",
@@ -153,10 +154,11 @@ const es = {
   "refresh due at {time}": "actualización prevista a las {time}",
 
   // Share
-  "invited by you · {date}": "invitado por ti · {date}",
-  "invited by {by} · {date}": "invitado por {by} · {date}",
+  "invited by you": "invitado por ti",
+  "invited by {by}": "invitado por {by}",
   "Nobody yet.": "Nadie todavía.",
-  "you · admin": "tú · administrador",
+  "you": "tú",
+  "admin": "administrador",
   "Set in bifrost's settings": "Definido en la configuración de bifrost",
   "Admin": "Administrador",
   "Viewer": "Lector",
@@ -185,7 +187,7 @@ const es = {
   "They must sign in with this exact address. Separate several with commas.": "Tienen que iniciar sesión con esta misma dirección. Separa varias con comas.",
   "No list here can be edited from bifrost: each one may also let people into something else.": "Ninguna lista se puede editar desde bifrost: cada una puede dar acceso también a otra cosa.",
   "Members": "Miembros",
-  "{name} · managed elsewhere": "{name} · se gestiona en otro sitio",
+  "managed elsewhere": "se gestiona en otro sitio",
   "Removing someone stops new sign-ins at once; a page they already have open keeps working until their session ends (up to a day).":
     "Al quitar a alguien ya no puede volver a iniciar sesión, pero una página que ya tenga abierta sigue funcionando hasta que caduque su sesión (como mucho un día).",
 
