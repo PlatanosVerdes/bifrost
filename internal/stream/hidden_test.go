@@ -19,6 +19,7 @@ func TestASourceThatFailedToOpenIsHidden(t *testing.T) {
 		name    string
 		outcome string
 		age     time.Duration
+		failing time.Duration // since its failures in a row began, when longer than age
 		air     onair.Status
 		hideFor time.Duration
 		want    string // the sources an open tries, in order
@@ -29,6 +30,7 @@ func TestASourceThatFailedToOpenIsHidden(t *testing.T) {
 		{name: "a source that played stays", outcome: "played", want: "abc"},
 		{name: "back once the catalogue lists it live", outcome: "failed", air: liveAt(0.9), want: "bca"},
 		{name: "back after hide_failed_for", outcome: "failed", age: 25 * time.Hour, want: "abc"},
+		{name: "back after hide_failed_for since the first of its failures", outcome: "failed", failing: 25 * time.Hour, want: "bca"},
 		{name: "hide_failed_for 0 tries it last, as before", outcome: "failed", hideFor: -1, want: "bca"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -43,7 +45,9 @@ func TestASourceThatFailedToOpenIsHidden(t *testing.T) {
 				}
 				return onair.Status{}
 			}
-			h.noteSource("a", func(f *SourceFacts) { f.Outcome, f.SeenAt = tc.outcome, time.Now().Add(-tc.age) })
+			h.noteSource("a", func(f *SourceFacts) {
+				f.Outcome, f.SeenAt, f.Failed = tc.outcome, time.Now().Add(-tc.age), time.Now().Add(-max(tc.age, tc.failing))
+			})
 			if got, _ := h.openOrder("ch", []string{"a", "b", "c"}); strings.Join(got, "") != tc.want {
 				t.Errorf("tries %v, want %q", got, tc.want)
 			}
@@ -118,5 +122,16 @@ func TestAProbePassesOverAHiddenSource(t *testing.T) {
 	}
 	if n := engine.count(engine.opened, hidden); n != 0 {
 		t.Errorf("the hidden source was opened %d times, want none while another is left", n)
+	}
+}
+
+func TestARetestThatFailsKeepsTheFirstFailureOfAnOldRecord(t *testing.T) {
+	t.Parallel()
+	h := newHub("http://engine")
+	first := time.Now().Add(-time.Hour)
+	h.noteSource("a", func(f *SourceFacts) { f.Outcome, f.SeenAt = "failed", first })
+	h.noteOutcome("a", "failed")
+	if f := h.sourcesOf([]string{"a"})[0]; !f.Failed.Equal(first) || !f.SeenAt.After(first) {
+		t.Errorf("facts %+v, want hidden since %s and tried now", f, first)
 	}
 }

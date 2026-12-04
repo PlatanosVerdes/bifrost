@@ -50,6 +50,7 @@ type Hub struct {
 
 	judgeOver     time.Duration                   // the playing source's average over this is what a candidate must beat
 	probing       string                          // the slug probing another source: one probe at a time, Pi-wide
+	retesting     bool                            // a hidden source is being opened again
 	lastProbe     map[string]time.Time            // slug -> when its last probe ended
 	probedAt      map[string]map[string]time.Time // slug -> content id -> when it was last probed
 	switches      map[string]int                  // slug -> source switches since bifrost started

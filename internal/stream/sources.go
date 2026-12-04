@@ -1,6 +1,7 @@
 package stream
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -26,6 +27,8 @@ type SourceFacts struct {
 	Headroom float64   `json:"headroom,omitempty"`
 	Peers    int       `json:"peers,omitempty"`
 	SeenAt   time.Time `json:"seen_at,omitzero"`
+	// Failed is when its failures in a row began; a retest that fails again moves SeenAt, not this.
+	Failed   time.Time `json:"failed,omitzero"`
 	Outcome  string    `json:"outcome,omitempty"` // played, probed, failed
 	Kept     bool      `json:"kept,omitempty"`    // dropped by the list, kept until it fails
 	Loops    int       `json:"loops,omitempty"`   // times it went back to play a stretch again, lately
@@ -47,7 +50,8 @@ func (f *SourceFacts) failedWithin(d time.Duration) bool {
 // hidden says whether a source that failed to open is kept out of the opens and the page, until the
 // catalogue lists it live or hideFor has passed.
 func (f *SourceFacts) hidden(hideFor time.Duration, air onair.Status) bool {
-	return hideFor > 0 && f.failedWithin(hideFor) && air.Verdict != onair.Live
+	return f != nil && hideFor > 0 && f.Outcome == "failed" && time.Since(cmp.Or(f.Failed, f.SeenAt)) < hideFor &&
+		air.Verdict != onair.Live
 }
 
 func (f *SourceFacts) silent() bool {
@@ -192,7 +196,17 @@ func (h *Hub) Failed(id string) bool {
 }
 
 func (h *Hub) noteOutcome(id, outcome string) {
-	h.noteSource(id, func(f *SourceFacts) { f.Outcome, f.SeenAt = outcome, time.Now() })
+	now := time.Now()
+	h.noteSource(id, func(f *SourceFacts) {
+		switch {
+		case outcome != "failed":
+		case f.Outcome != "failed":
+			f.Failed = now
+		case f.Failed.IsZero(): // kept by a version that did not record it
+			f.Failed = f.SeenAt
+		}
+		f.Outcome, f.SeenAt = outcome, now
+	})
 }
 
 // The playlist's order, so the page numbers a source the same whichever plays.

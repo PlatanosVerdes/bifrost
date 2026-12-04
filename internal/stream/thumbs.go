@@ -92,6 +92,9 @@ func (t *thumbs) cut(id string, ts []byte) {
 
 // cutNow waits its turn and also answers what the stream carries.
 func (t *thumbs) cutNow(id string, ts []byte) (height int, audio string) {
+	if t == nil {
+		return 0, ""
+	}
 	t.run.Lock()
 	defer t.run.Unlock()
 	return t.make(id, ts)

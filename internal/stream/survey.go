@@ -55,6 +55,7 @@ func (h *Hub) ServeSurvey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	_, hidden := h.openOrder(slug, ids)
 	h.mu.Lock()
 	if busy := h.surveyBusy(r, slug); busy != "" {
 		h.mu.Unlock()
@@ -71,7 +72,7 @@ func (h *Hub) ServeSurvey(w http.ResponseWriter, r *http.Request) {
 	for _, id := range ids {
 		f := h.facts[id]
 		fresh := f != nil && time.Since(f.SeenAt) < surveyFresh && time.Since(h.thumbs.at(id)) < surveyFresh
-		if id != playing && !fresh {
+		if id != playing && !fresh && !hidden[id] {
 			todo = append(todo, id)
 		}
 	}
@@ -116,13 +117,13 @@ func (h *Hub) runSurvey(slug string, todo []string) {
 		h.mu.Lock()
 		h.surveys[slug].Current, h.surveys[slug].Done = id, i
 		h.mu.Unlock()
+		h.waitForSwitches()
 		h.surveyOne(name, id)
 	}
 }
 
 func (h *Hub) surveyOne(name, id string) {
 	label := name + " [survey " + short(id) + "]"
-	h.waitForSwitches()
 	start := time.Now()
 	openBy := start.Add(min(h.settings().Waits.Source, surveyOpenWait))
 	ctx, cancel := context.WithTimeout(context.Background(), time.Until(openBy)+surveyFor+5*time.Second)
@@ -181,11 +182,11 @@ collect:
 	})
 }
 
-// waitForSwitches holds a survey while a pick or a probe opens a source, so the two never add up.
+// waitForSwitches holds a survey while a pick, a probe or a retest opens a source, so they never add up.
 func (h *Hub) waitForSwitches() {
 	for {
 		h.mu.Lock()
-		busy := h.probing != ""
+		busy := h.probing != "" || h.retesting
 		h.mu.Unlock()
 		if !busy {
 			return

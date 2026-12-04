@@ -70,6 +70,7 @@ func main() {
 	factsFile := filepath.Join(cfg.list.StateDir, "sources.json")
 	h.LoadFacts(factsFile)
 	go h.KeepFacts(factsFile, 30*time.Second)
+	go h.RetestHidden()
 
 	if cfg.list.JellyfinURL != "" {
 		go h.CloseOrphans(time.Minute)

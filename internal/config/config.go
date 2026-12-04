@@ -73,9 +73,10 @@ type Switch struct {
 }
 
 type Sources struct {
-	FailedLastFor time.Duration `yaml:"failed_last_for"`
-	HideFailedFor time.Duration `yaml:"hide_failed_for"`
-	KeepDropped   time.Duration `yaml:"keep_dropped"`
+	FailedLastFor     time.Duration `yaml:"failed_last_for"`
+	HideFailedFor     time.Duration `yaml:"hide_failed_for"`
+	RetestHiddenEvery time.Duration `yaml:"retest_hidden_every"`
+	KeepDropped       time.Duration `yaml:"keep_dropped"`
 }
 
 type Catalogue struct {
@@ -162,7 +163,8 @@ var defaults = func() *Config {
 		Waits:   Waits{Max: 45 * time.Second, Source: 25 * time.Second, Channel: 90 * time.Second, Linger: 10 * time.Second},
 		Switch: Switch{Behind: 5 * time.Second, ProbeFor: 20 * time.Second, Cooldown: 3 * time.Minute,
 			MinHeadroom: 1.1, Margin: 0.2, StarvingBelow: 1},
-		Sources: Sources{FailedLastFor: 15 * time.Minute, HideFailedFor: 24 * time.Hour, KeepDropped: 72 * time.Hour},
+		Sources: Sources{FailedLastFor: 15 * time.Minute, HideFailedFor: 24 * time.Hour, RetestHiddenEvery: 10 * time.Minute,
+			KeepDropped: 72 * time.Hour},
 		Audio: Audio{Copy: []string{"aac"}, To: "aac", Channels: 2, SampleRate: 48000, Bitrate: "128k",
 			SameOnSwitch: true, Required: true},
 		Catalogue:   Catalogue{Enabled: true, Refresh: 5 * time.Minute},
@@ -228,6 +230,7 @@ func (c *Config) validate() error {
 		{"switch.starving_below", c.Switch.StarvingBelow, true},
 		{"sources.failed_last_for", float64(c.Sources.FailedLastFor), false},
 		{"sources.hide_failed_for", float64(c.Sources.HideFailedFor), false},
+		{"sources.retest_hidden_every", float64(c.Sources.RetestHiddenEvery), false},
 		{"sources.keep_dropped", float64(c.Sources.KeepDropped), false},
 		{"catalogue.refresh", float64(c.Catalogue.Refresh), true},
 		{"orphan_after", float64(c.OrphanAfter), false},
