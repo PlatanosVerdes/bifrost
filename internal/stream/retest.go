@@ -38,19 +38,19 @@ func (h *Hub) retestHidden(ctx context.Context) {
 	}
 	for _, src := range srcs {
 		has, known := seeded[src.id]
-		switch {
-		case !known:
-		case !has:
-			h.noteRetestFailed(src.id)
-		default:
-			video, ran := h.retestOpen(src)
-			switch {
-			case video:
+		if !known {
+			continue
+		}
+		if has {
+			switch h.retestOpen(src) {
+			case surveyVideo:
 				log.Printf("[retest] %s: %s gave video, shown again", src.name, short(src.id))
-			case ran:
-				h.noteRetestFailed(src.id)
+				continue
+			case surveyCut:
+				continue
 			}
 		}
+		h.noteRetestFailed(src.id)
 	}
 }
 
@@ -65,17 +65,17 @@ func (h *Hub) noteRetestFailed(id string) {
 }
 
 // retestOpen opens a seeded source briefly as Check does, only while nothing else opens one, and is
-// cut the moment something does; ran is false when it did not run to the end.
-func (h *Hub) retestOpen(src hiddenSource) (video, ran bool) {
+// cut the moment something does.
+func (h *Hub) retestOpen(src hiddenSource) surveyResult {
 	if h.thumbs == nil {
-		return false, false
+		return surveyCut
 	}
 	h.mu.Lock()
 	busy := h.engineBusy()
 	h.retesting = !busy
 	h.mu.Unlock()
 	if busy {
-		return false, false
+		return surveyCut
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer func() {
@@ -102,8 +102,7 @@ func (h *Hub) retestOpen(src hiddenSource) (video, ran bool) {
 			}
 		}
 	}()
-	video = h.surveyOne(ctx, src.name, src.id)
-	return video, video || ctx.Err() == nil
+	return h.surveyOne(ctx, src.name, src.id)
 }
 
 var retestYieldEvery = 250 * time.Millisecond

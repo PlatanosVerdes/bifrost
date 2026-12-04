@@ -51,13 +51,14 @@ type Checker struct {
 	swarms    map[string]swarm
 	unknown   map[string]time.Time // content id -> when to ask about it again
 	first     int                  // the host to ask first: the last one that answered
+	dirty     bool                 // swarms holds what the file does not yet
 	resolving backoff
-	scraping  backoff
+	trackers  map[string]*backoff // host:port -> how long a tracker that did not answer is left out
 }
 
 func New(cfg Config) *Checker {
 	c := &Checker{file: cfg.File, hosts: cfg.Hosts, client: &http.Client{}, trackerTimeout: trackerTimeout,
-		swarms: map[string]swarm{}, unknown: map[string]time.Time{}}
+		swarms: map[string]swarm{}, unknown: map[string]time.Time{}, trackers: map[string]*backoff{}}
 	if c.hosts == nil {
 		c.hosts = defaultHosts()
 	}
@@ -76,12 +77,8 @@ func New(cfg Config) *Checker {
 func (c *Checker) Seeded(ctx context.Context, ids []string) (map[string]bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if err := c.scraping.wait("scraping trackers"); err != nil {
-		return nil, err
-	}
 	var resolveErr error
 	known := map[string]swarm{}
-	var order []string
 	for _, id := range ids {
 		s, err := c.swarm(ctx, strings.ToLower(id))
 		switch {
@@ -90,42 +87,50 @@ func (c *Checker) Seeded(ctx context.Context, ids []string) (map[string]bool, er
 			resolveErr = err
 		default:
 			known[id] = s
-			order = append(order, id)
 		}
 	}
-	out, err := c.scrapeAll(ctx, order, known)
-	c.scraping.record(ctx, err)
+	if c.dirty {
+		c.save()
+	}
+	out, err := c.scrapeAll(ctx, ids, known)
 	return out, errors.Join(resolveErr, err)
 }
 
-// scrapeAll asks each tracker once for every source that lists it and still needs an answer.
+// scrapeAll asks each tracker once for every source that lists it and still needs an answer; c.mu is held.
 func (c *Checker) scrapeAll(ctx context.Context, ids []string, swarms map[string]swarm) (map[string]bool, error) {
 	var trackers []string
 	holders := map[string][]string{}
 	for _, id := range ids {
-		for _, t := range udpTrackers(swarms[id].Trackers) {
+		s, ok := swarms[id]
+		if !ok {
+			continue
+		}
+		for _, t := range udpTrackers(s.Trackers) {
 			if holders[t] == nil {
 				trackers = append(trackers, t)
 			}
 			holders[t] = append(holders[t], id)
 		}
 	}
-	out, answers, answered := map[string]bool{}, map[string]int{}, false
+	out, answers, asked, answered := map[string]bool{}, map[string]int{}, false, false
 	for _, t := range trackers {
-		var ask []string
+		var ask, hashes []string
 		for _, id := range holders[t] {
 			if !out[id] && answers[id] < trackersAsked {
-				ask = append(ask, id)
+				ask, hashes = append(ask, id), append(hashes, swarms[id].Infohash)
 			}
 		}
-		if len(ask) == 0 {
+		held := c.trackers[t]
+		if held == nil {
+			held = &backoff{}
+			c.trackers[t] = held
+		}
+		if len(ask) == 0 || held.wait("") != nil {
 			continue
 		}
-		hashes := make([]string, len(ask))
-		for i, id := range ask {
-			hashes[i] = swarms[id].Infohash
-		}
+		asked = true
 		seeders, err := scrapeUDP(ctx, t, hashes, c.trackerTimeout)
+		held.record(ctx, err)
 		if err != nil {
 			continue
 		}
@@ -135,7 +140,7 @@ func (c *Checker) scrapeAll(ctx context.Context, ids []string, swarms map[string
 			out[id] = out[id] || seeders[i] > 0
 		}
 	}
-	if len(trackers) > 0 && !answered {
+	if asked && !answered {
 		return out, errNoneAnswers
 	}
 	return out, nil
@@ -164,12 +169,12 @@ func (c *Checker) swarm(ctx context.Context, id string) (swarm, error) {
 	case err != nil:
 		return swarm{}, fmt.Errorf("resolving %s: %w", id, err)
 	}
-	c.swarms[id] = s
-	c.save()
+	c.swarms[id], c.dirty = s, true
 	return s, nil
 }
 
 func (c *Checker) save() {
+	c.dirty = false
 	b, err := json.Marshal(c.swarms)
 	if err == nil {
 		tmp := c.file + ".tmp"

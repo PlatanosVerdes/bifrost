@@ -28,7 +28,7 @@ func (f *fakeSeeded) check(_ context.Context, ids []string) (map[string]bool, er
 	return f.seeded, f.err
 }
 
-// retestHub's engine is nil to fail the test if anything reaches it.
+// retestHub fails the test if anything reaches a nil engine.
 func retestHub(t *testing.T, engine http.Handler, ids ...string) *Hub {
 	t.Helper()
 	if engine == nil {

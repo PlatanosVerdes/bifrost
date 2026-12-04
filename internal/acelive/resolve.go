@@ -31,6 +31,7 @@ const (
 		`uGCD18\x0cfS|h2H4eJBihWumSD7zSv;8,=z2?<\tl6ka\n\x0c*O<3dzOZ|MT11]f0 Xuc| R"$D;SsYm\rw*..8h7d4k`
 	// The mirrors share what they know: two empty answers mean none of them knows the id.
 	unknownAfter = 2
+	maxTransport = 1 << 20
 )
 
 func defaultHosts() []string {
@@ -115,8 +116,8 @@ func (e *busyError) Error() string {
 }
 
 // get answers the body of a 200, a *busyError for a 429 or 503 with a Retry-After in seconds.
-func (c *Checker) get(ctx context.Context, target string, timeout time.Duration, limit int64) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+func (c *Checker) get(ctx context.Context, target string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, hostTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
@@ -134,16 +135,16 @@ func (c *Checker) get(ctx context.Context, target string, timeout time.Duration,
 		}
 		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err == nil && int64(len(b)) > limit {
-		err = fmt.Errorf("answer larger than %d bytes", limit)
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxTransport+1))
+	if err == nil && len(b) > maxTransport {
+		err = fmt.Errorf("answer larger than %d bytes", maxTransport)
 	}
 	return b, err
 }
 
 // gettorrent answers the transport file, or nil when the host does not know the id.
 func (c *Checker) gettorrent(ctx context.Context, target, id, nonce string) ([]byte, error) {
-	b, err := c.get(ctx, target, hostTimeout, 1<<20)
+	b, err := c.get(ctx, target)
 	if err != nil {
 		return nil, err
 	}

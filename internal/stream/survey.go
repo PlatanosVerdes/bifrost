@@ -118,14 +118,28 @@ func (h *Hub) runSurvey(slug string, todo []string) {
 		h.surveys[slug].Current, h.surveys[slug].Done = id, i
 		h.mu.Unlock()
 		h.waitForSwitches()
-		if !h.surveyOne(context.Background(), name, id) {
+		if h.surveyOne(context.Background(), name, id) == surveyNoVideo {
 			h.noteOutcome(id, "failed")
 		}
 	}
 }
 
-// surveyOne says whether the source gave video, recording its facts only when it did.
-func (h *Hub) surveyOne(parent context.Context, name, id string) bool {
+type surveyResult int8
+
+const (
+	surveyVideo surveyResult = iota
+	surveyNoVideo
+	surveyCut // by its caller: no fair look at the source
+)
+
+// surveyOne records the source's facts only when it gave video.
+func (h *Hub) surveyOne(parent context.Context, name, id string) surveyResult {
+	failed := func() surveyResult {
+		if parent.Err() != nil {
+			return surveyCut
+		}
+		return surveyNoVideo
+	}
 	label := name + " [survey " + short(id) + "]"
 	start := time.Now()
 	openBy := start.Add(min(h.settings().Waits.Source, surveyOpenWait))
@@ -136,13 +150,13 @@ func (h *Hub) surveyOne(parent context.Context, name, id string) bool {
 	target := fmt.Sprintf("%s/ace/getstream?id=%s&pid=bifrost-survey-%d", h.base, id, h.probes.Add(1))
 	resp, session, ok := openEngine(ctx, h.client, target, nil, label, openBy)
 	if !ok {
-		return false
+		return failed()
 	}
 	first, ok := awaitFirstBytes(ctx, resp.Body, label, start, openBy)
 	if !expired.Stop() || !ok {
 		resp.Body.Close()
 		session.stop()
-		return false
+		return failed()
 	}
 	up := feed(ctx, id, resp, first, session)
 	defer up.cancel()
@@ -169,9 +183,8 @@ collect:
 		}
 	}
 	up.cancel()
-	// Cut short by its caller: what it got is no fair look at the source.
 	if parent.Err() != nil {
-		return false
+		return surveyCut
 	}
 
 	height, audio := h.thumbs.cutNow(id, buf)
@@ -185,7 +198,7 @@ collect:
 		}
 		f.SeenAt, f.Outcome = time.Now(), "probed"
 	})
-	return true
+	return surveyVideo
 }
 
 // waitForSwitches holds a survey while a pick, a probe or a retest's thumbnail opens a source.

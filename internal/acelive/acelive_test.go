@@ -48,7 +48,7 @@ func transportFile(t *testing.T, dict map[string]any) []byte {
 	return append(append([]byte(nil), transportMagic...), out...)
 }
 
-func TestInfohashHashesTheKeysInOrderIncludingProviderSid(t *testing.T) {
+func TestReadTransportHashesTheKeysInOrderIncludingProviderSid(t *testing.T) {
 	t.Parallel()
 	s, err := readTransport(transportFile(t, fixtureDict()))
 	if err != nil {
@@ -59,7 +59,7 @@ func TestInfohashHashesTheKeysInOrderIncludingProviderSid(t *testing.T) {
 	}
 }
 
-func TestInfohashRejectsWhatIsNoTransportFile(t *testing.T) {
+func TestReadTransportRejectsWhatIsNoTransportFile(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name string
@@ -187,7 +187,7 @@ func newFakeTracker(t *testing.T, seeders map[string]uint32, silent bool) *fakeT
 	return f
 }
 
-// fakeSource is a content id served by f, whose transport file lists the trackers given.
+// fakeSource is a content id whose transport file lists the trackers given.
 func fakeSource(t *testing.T, name string, trackers ...*fakeTracker) (id, infohash string, raw []byte) {
 	t.Helper()
 	dict := fixtureDict()
@@ -309,8 +309,15 @@ func TestSeeded(t *testing.T) {
 			if scrapes != tc.wantScrapes {
 				t.Errorf("%d scrapes, want %d", scrapes, tc.wantScrapes)
 			}
-			if (c.scraping.wait("") != nil) != tc.wantErr {
-				t.Errorf("backing off %t after the pass, want %t", c.scraping.wait("") != nil, tc.wantErr)
+			for i, kind := range tc.trackers {
+				if held := c.trackers[trs[i].addr]; held != nil && (held.wait("") != nil) != (kind == "silent") {
+					t.Errorf("tracker %d (%s) held back %t, want only a silent one", i, kind, held.wait("") != nil)
+				}
+			}
+			start := time.Now()
+			c.Seeded(context.Background(), []string{id})
+			if took := time.Since(start); took > c.trackerTimeout {
+				t.Errorf("the next pass took %s, want the silent trackers left out", took)
 			}
 		})
 	}

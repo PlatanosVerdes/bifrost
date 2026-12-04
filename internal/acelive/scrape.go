@@ -45,8 +45,7 @@ func scrapeUDP(ctx context.Context, addr string, infohashes []string, timeout ti
 	deadline, _ := ctx.Deadline()
 	conn.SetDeadline(deadline)
 
-	req := binary.BigEndian.AppendUint64(nil, udpProtocolID)
-	resp, err := exchange(conn, req, actionConnect, 16)
+	resp, err := exchange(conn, udpProtocolID, actionConnect, nil, 16)
 	if err != nil {
 		return nil, fmt.Errorf("connect: %w", err)
 	}
@@ -54,15 +53,15 @@ func scrapeUDP(ctx context.Context, addr string, infohashes []string, timeout ti
 	var seeders []int
 	for start := 0; start < len(infohashes); start += scrapeBatch {
 		batch := infohashes[start:min(start+scrapeBatch, len(infohashes))]
-		req := binary.BigEndian.AppendUint64(nil, connID)
+		var hashes []byte
 		for _, ih := range batch {
 			b, err := hex.DecodeString(ih)
 			if err != nil || len(b) != 20 {
 				return nil, fmt.Errorf("infohash %q", ih)
 			}
-			req = append(req, b...)
+			hashes = append(hashes, b...)
 		}
-		resp, err := exchange(conn, req, actionScrape, 8+12*len(batch))
+		resp, err := exchange(conn, connID, actionScrape, hashes, 8+12*len(batch))
 		if err != nil {
 			return nil, fmt.Errorf("scrape: %w", err)
 		}
@@ -73,12 +72,13 @@ func scrapeUDP(ctx context.Context, addr string, infohashes []string, timeout ti
 	return seeders, nil
 }
 
-// exchange sends head with the action and a transaction id spliced in after its first 8 bytes, and
-// reads the answer to it.
-func exchange(conn net.Conn, head []byte, action uint32, size int) ([]byte, error) {
+// exchange sends one request and reads its answer, which must be at least size bytes.
+func exchange(conn net.Conn, connID uint64, action uint32, payload []byte, size int) ([]byte, error) {
 	tid := rand.Uint32()
-	req := binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(append([]byte(nil), head[:8]...), action), tid)
-	if _, err := conn.Write(append(req, head[8:]...)); err != nil {
+	req := binary.BigEndian.AppendUint64(nil, connID)
+	req = binary.BigEndian.AppendUint32(req, action)
+	req = binary.BigEndian.AppendUint32(req, tid)
+	if _, err := conn.Write(append(req, payload...)); err != nil {
 		return nil, err
 	}
 	buf := make([]byte, max(size, 512))
