@@ -30,6 +30,8 @@ const es = {
   "{n} removed source": "{n} fuente quitada",
   "{n} removed sources": "{n} fuentes quitadas",
   "{n} hidden source": "{n} fuente oculta",
+  "Hidden": "Oculta",
+  "Hidden: it failed to open. Shown because every source of this channel is hidden": "Oculta: no abrió. Se muestra porque todas las fuentes de este canal están ocultas",
   "{n} hidden sources": "{n} fuentes ocultas",
   "They failed to open; bifrost retries them quietly and shows one again once it gives video": "No llegaron a abrir; bifrost las vuelve a probar en segundo plano y muestra la que vuelva a dar imagen",
 

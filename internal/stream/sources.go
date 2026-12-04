@@ -33,8 +33,9 @@ type SourceFacts struct {
 	Kept     bool      `json:"kept,omitempty"`    // dropped by the list, kept until it fails
 	Loops    int       `json:"loops,omitempty"`   // times it went back to play a stretch again, lately
 	LoopedAt time.Time `json:"looped_at,omitzero"`
-	ThumbAt  time.Time `json:"thumb_at,omitzero"` // filled for the page, never stored, as are N and Airing
+	ThumbAt  time.Time `json:"thumb_at,omitzero"` // filled for the page, never stored, as are N, Hidden and Airing
 	N        int       `json:"n,omitempty"`       // its place in the channel's playlist, counting hidden sources
+	Hidden   bool      `json:"hidden,omitempty"`  // would be hidden, shown since all of the channel's are
 	onair.Airing
 }
 

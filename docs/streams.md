@@ -183,7 +183,8 @@ Hiding is not the blocklist: nothing is removed, and a hidden source comes back 
 
 It is kept in `STATE_DIR/sources.json` with the rest of what was seen of each source, so a restart
 does not bring it back. A channel whose every source is hidden still opens: it tries them all, by
-the usual order, and the picker shows them. While the slate plays, each new look ranks the sources
+the usual order, and the picker shows them, each with a grey crossed-out eye and `hidden: true` in
+`/api/channels`. While the slate plays, each new look ranks the sources
 again, so one that failed on the last look gives way to those it hid. `hide_failed_for: 0s` turns
 hiding off: a failed source is then only tried last for `sources.failed_last_for`, as before.
 

@@ -67,8 +67,14 @@ func TestAChannelWhoseSourcesAllFailedStillTriesThem(t *testing.T) {
 	if got := strings.Join(p.sources, ""); !ok || got != "cab" {
 		t.Errorf("plan %q (%t), want every source, the one that failed longest ago first", got, ok)
 	}
-	if c := h.Channels()[0]; len(c.Sources) != 3 || c.Hidden != 0 {
+	c := h.Channels()[0]
+	if len(c.Sources) != 3 || c.Hidden != 0 {
 		t.Errorf("page shows %d sources and %d hidden, want all three to pick from", len(c.Sources), c.Hidden)
+	}
+	for _, s := range c.Sources {
+		if !s.Hidden {
+			t.Errorf("source %s is not marked hidden although it is shown only because all are", s.ID)
+		}
 	}
 }
 
@@ -86,6 +92,9 @@ func TestChannelsLeaveOutHiddenSourcesAndCountThem(t *testing.T) {
 	var numbers []int
 	for _, s := range c.Sources {
 		shown, numbers = append(shown, s.ID), append(numbers, s.N)
+		if s.Hidden {
+			t.Errorf("source %s is marked hidden though it is shown in its own right", s.ID)
+		}
 	}
 	if !slices.Equal(shown, ids[1:]) || !slices.Equal(c.IDs, ids[1:]) || c.Hidden != 1 {
 		t.Errorf("sources %v, ids %v, hidden %d; want the two that did not fail and one hidden", shown, c.IDs, c.Hidden)
