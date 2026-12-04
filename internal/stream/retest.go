@@ -45,20 +45,20 @@ func (h *Hub) retestHidden(ctx context.Context) {
 			h.retestThumb(src)
 		}
 	}
-	if len(srcs) > 0 {
+	if listed > 0 {
 		log.Printf("[retest] %d hidden sources: %d listed live, %d unknown to AceStream", len(srcs), listed, unknown)
 	}
 }
 
-// noteRetest records a retest only of a source still failed, so one that played meanwhile keeps that.
+// noteRetest records a retest only of a source still hidden, so one that played or came back meanwhile keeps that.
 func (h *Hub) noteRetest(id string, listed bool) bool {
 	outcome := "failed"
 	if listed {
 		outcome = "listed"
 	}
-	now, hideFor, noted := time.Now(), h.settings().Sources.HideFailedFor, false
+	now, hideFor, air, noted := time.Now(), h.settings().Sources.HideFailedFor, h.onAirStatus(id), false
 	h.noteSource(id, func(f *SourceFacts) {
-		if noted = f.Outcome == "failed"; noted {
+		if noted = f.hidden(hideFor, air); noted {
 			f.note(outcome, now, hideFor)
 		}
 	})

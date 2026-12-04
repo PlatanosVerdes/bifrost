@@ -260,3 +260,16 @@ func TestAThumbnailIsCutShortWhenAProbeStarts(t *testing.T) {
 		t.Errorf("facts %+v, retesting %t; want it still shown as listed and the engine released", f, h.retesting)
 	}
 }
+
+func TestARetestRecordsNothingOfASourceNoLongerHidden(t *testing.T) {
+	t.Parallel()
+	h := newHub("http://engine")
+	past := time.Now().Add(-25 * time.Hour)
+	h.noteSource(idA, func(f *SourceFacts) { f.Outcome, f.SeenAt, f.Failed = "failed", past, past })
+	if h.noteRetest(idA, false) {
+		t.Error("noted a retest of a source past hide_failed_for")
+	}
+	if f := h.sourcesOf([]string{idA})[0]; !f.Failed.Equal(past) || !f.SeenAt.Equal(past) {
+		t.Errorf("facts %+v, want its first failure kept so it is not hidden for another hide_failed_for", f)
+	}
+}

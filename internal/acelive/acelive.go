@@ -1,7 +1,5 @@
-// Package acelive tells whether an AceStream content id is on air with plain HTTP, never opening it:
-// it resolves the id to its infohash on AceStream's gettorrent mirrors, once, and looks that up in
-// Ace's index of live channels. The protocol is as documented by aceclient
-// (https://github.com/donmerendolo/aceclient).
+// Package acelive tells over plain HTTP whether Ace's index of live channels lists a content id, using
+// the protocol as documented by aceclient (https://github.com/donmerendolo/aceclient).
 package acelive
 
 import (
@@ -26,6 +24,7 @@ const (
 	unknownFor   = 6 * time.Hour   // a content id no mirror knows is asked about again after this
 	outageFirst  = 10 * time.Minute
 	outageMax    = 2 * time.Hour
+	askedMax     = 24 * time.Hour // the longest Retry-After honoured
 )
 
 var ErrUnknown = errors.New("no AceStream server knows this content id")
@@ -143,7 +142,6 @@ func (c *Checker) liveIndex(ctx context.Context) (map[string]bool, error) {
 	return c.index, nil
 }
 
-// save is called with c.mu held.
 func (c *Checker) save() {
 	b, err := json.Marshal(c.infohashes)
 	if err == nil {

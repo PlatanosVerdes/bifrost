@@ -56,7 +56,7 @@ func (o *outage) Error() string {
 	return fmt.Sprintf("%d hosts failed, %d do not know it: %v", o.failed, o.unknown, o.last)
 }
 
-// resolve asks the mirrors in turn, from the last one that answered, for the transport file of a content id and answers its infohash.
+// resolve asks the mirrors in turn, from the last one that answered, for the id's transport file.
 func (c *Checker) resolve(ctx context.Context, id string) (string, error) {
 	nonce := strconv.FormatInt(rand.Int64(), 10)
 	q := url.Values{"_n": {engineVersion}, "_p": {"linux"}, "_r": {nonce}, "_v": {engineCode}, "pid": {id}}
@@ -130,11 +130,15 @@ func (c *Checker) get(ctx context.Context, target string, timeout time.Duration,
 	if resp.StatusCode != http.StatusOK {
 		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 &&
 			(resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable) {
-			return nil, &busyError{status: resp.StatusCode, retryAfter: time.Duration(s) * time.Second}
+			return nil, &busyError{status: resp.StatusCode, retryAfter: time.Duration(min(s, int(askedMax/time.Second))) * time.Second}
 		}
 		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, limit))
+	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err == nil && int64(len(b)) > limit {
+		err = fmt.Errorf("answer larger than %d bytes", limit)
+	}
+	return b, err
 }
 
 // gettorrent answers the transport file, or nil when the host does not know the id.

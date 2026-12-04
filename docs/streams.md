@@ -184,7 +184,7 @@ Hiding is not the blocklist: nothing is removed, and a hidden source comes back 
   - **Not in the index**: stays hidden, and its last try moves.
   - **No server knows the id**, or a request fails: left as it is. An id no server knows is asked about
     again after 6 hours; failing servers (or a 429/503 with `Retry-After`) hold every request back,
-    10 minutes and twice as long after each failure in a row up to 2 hours, or as long as they asked.
+    10 minutes and twice as long after each failure in a row up to 2 hours, or as long as they asked (up to a day).
 
   `0s` turns it off, leaving only the catalogue and `hide_failed_for` to bring a source back.
 - **Listed live.** The engine's catalogue listing it live shows it at once.
