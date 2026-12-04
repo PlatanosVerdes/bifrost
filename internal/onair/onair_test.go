@@ -46,6 +46,10 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "down", http.StatusBadGateway)
 			return
 		}
+		if strings.HasPrefix(h, "y") {
+			fmt.Fprint(w, `{"error": {"code": 0, "message": "Cannot load transport file"}}`)
+			return
+		}
 		if h == "" || h[0] != 'h' {
 			fmt.Fprint(w, `{"result":null,"error":"unknown infohash"}`)
 			return
@@ -233,7 +237,7 @@ func TestAFailedReadKnowsNothing(t *testing.T) {
 
 func TestAnInfohashTheEngineCannotTranslateIsSettled(t *testing.T) {
 	t.Parallel()
-	e := &engine{total: 4, pages: [][]string{{broadcast(`"A"`, "xbad1", "xbad2", "xbad3", "h1")}}}
+	e := &engine{total: 5, pages: [][]string{{broadcast(`"A"`, "xbad1", "ybad1", "ybad2", "ybad3", "h1")}}}
 	c := newCatalogue(t, e)
 	c.refresh(context.Background())
 	if !c.translateMissing(context.Background()) {

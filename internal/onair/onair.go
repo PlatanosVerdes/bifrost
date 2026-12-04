@@ -66,12 +66,14 @@ type item struct {
 }
 
 const (
-	retryFailed   = 30 * time.Minute // an infohash the engine cannot translate, or the engine after three failed requests in a row, waits this long
-	failedInARow  = 3
-	saveEvery     = 25 // content ids learnt between two writes of the cache
-	searchPage    = 1000
-	searchPages   = 50
-	clientTimeout = 30 * time.Second
+	retryFailed  = 30 * time.Minute // an infohash the engine cannot translate, or the engine after three failed requests in a row, waits this long
+	failedInARow = 3
+	saveEvery    = 25 // content ids learnt between two writes of the cache
+	searchPage   = 1000
+	searchPages  = 50
+	// The engine gives up on an infohash it cannot load after 30 s and says so; waiting less took that
+	// answer for an engine that is down.
+	clientTimeout = 60 * time.Second
 )
 
 // errNoContentID is the engine's own answer that it cannot translate an infohash, unlike a request
@@ -402,15 +404,30 @@ func (c *Catalogue) contentID(ctx context.Context, infohash string) (string, err
 		Result *struct {
 			ContentID string `json:"content_id"`
 		} `json:"result"`
-		Error string `json:"error"`
+		Error json.RawMessage `json:"error"`
 	}
 	if err := c.get(ctx, "/server/api?api_version=3&method=get_content_id&infohash="+url.QueryEscape(infohash), &body); err != nil {
 		return "", err
 	}
 	if body.Result == nil || body.Result.ContentID == "" {
-		return "", fmt.Errorf("%w: %s", errNoContentID, body.Error)
+		return "", fmt.Errorf("%w: %s", errNoContentID, engineError(body.Error))
 	}
 	return body.Result.ContentID, nil
+}
+
+// engineError reads the engine's error, a string or {"code": 0, "message": "..."}.
+func engineError(raw json.RawMessage) string {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text
+	}
+	var obj struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(raw, &obj) == nil && obj.Message != "" {
+		return obj.Message
+	}
+	return string(raw)
 }
 
 func (c *Catalogue) get(ctx context.Context, path string, v any) error {
