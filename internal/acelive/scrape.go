@@ -72,6 +72,11 @@ func scrapeUDP(ctx context.Context, addr string, infohashes []string, timeout ti
 	return seeders, nil
 }
 
+// trackerError is a tracker's own refusal, which says it is up.
+type trackerError string
+
+func (e trackerError) Error() string { return "tracker error: " + string(e) }
+
 // exchange sends one request and reads its answer, which must be at least size bytes.
 func exchange(conn net.Conn, connID uint64, action uint32, payload []byte, size int) ([]byte, error) {
 	tid := rand.Uint32()
@@ -89,7 +94,7 @@ func exchange(conn net.Conn, connID uint64, action uint32, payload []byte, size 
 	case n < 8 || binary.BigEndian.Uint32(buf[4:8]) != tid:
 		return nil, errors.New("an answer to another request")
 	case binary.BigEndian.Uint32(buf[:4]) == actionError:
-		return nil, fmt.Errorf("tracker error: %s", buf[8:n])
+		return nil, trackerError(buf[8:n])
 	case binary.BigEndian.Uint32(buf[:4]) != action || n < size:
 		return nil, fmt.Errorf("a %d-byte answer of action %d", n, binary.BigEndian.Uint32(buf[:4]))
 	}

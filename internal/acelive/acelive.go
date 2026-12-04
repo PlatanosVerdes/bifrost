@@ -130,7 +130,11 @@ func (c *Checker) scrapeAll(ctx context.Context, ids []string, swarms map[string
 		}
 		asked = true
 		seeders, err := scrapeUDP(ctx, t, hashes, c.trackerTimeout)
-		held.record(ctx, err)
+		if refused := trackerError(""); errors.As(err, &refused) {
+			held.record(ctx, nil)
+		} else {
+			held.record(ctx, err)
+		}
 		if err != nil {
 			continue
 		}

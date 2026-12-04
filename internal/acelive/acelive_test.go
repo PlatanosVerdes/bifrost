@@ -143,13 +143,14 @@ func (f *fakeAce) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// fakeTracker answers BEP 15 connect and scrape with the seeders of each infohash; silent ones never answer.
+// fakeTracker answers BEP 15 connect and scrape with the seeders of each infohash; a silent one never
+// answers, a refusing one answers every scrape with an error.
 type fakeTracker struct {
 	addr    string
 	scrapes atomic.Int32
 }
 
-func newFakeTracker(t *testing.T, seeders map[string]uint32, silent bool) *fakeTracker {
+func newFakeTracker(t *testing.T, seeders map[string]uint32, kind string) *fakeTracker {
 	t.Helper()
 	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
@@ -164,7 +165,7 @@ func newFakeTracker(t *testing.T, seeders map[string]uint32, silent bool) *fakeT
 			if err != nil {
 				return
 			}
-			if silent || n < 16 {
+			if kind == "silent" || n < 16 {
 				continue
 			}
 			action, tid := binary.BigEndian.Uint32(buf[8:12]), buf[12:16]
@@ -175,6 +176,10 @@ func newFakeTracker(t *testing.T, seeders map[string]uint32, silent bool) *fakeT
 				resp = binary.BigEndian.AppendUint64(resp, 42)
 			case actionScrape:
 				f.scrapes.Add(1)
+				if kind == "refuses" {
+					resp = append(append(binary.BigEndian.AppendUint32(nil, actionError), tid...), "unregistered torrent"...)
+					break
+				}
 				for i := 16; i+20 <= n; i += 20 {
 					resp = binary.BigEndian.AppendUint32(resp, seeders[hex.EncodeToString(buf[i:i+20])])
 					resp = binary.BigEndian.AppendUint32(resp, 0)
@@ -272,7 +277,7 @@ func TestSeeded(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name        string
-		trackers    []string // per tracker: silent, none (0 seeders) or seeds
+		trackers    []string // per tracker: silent, refuses, none (0 seeders) or seeds
 		want        string   // seeded, unseeded, or empty when unknown
 		wantErr     bool
 		wantScrapes int32
@@ -280,6 +285,7 @@ func TestSeeded(t *testing.T) {
 		{name: "seeders on a tracker", trackers: []string{"none", "seeds"}, want: "seeded", wantScrapes: 2},
 		{name: "none on every tracker that answers", trackers: []string{"silent", "none", "none"}, want: "unseeded", wantScrapes: 2},
 		{name: "no more than three answering trackers", trackers: []string{"none", "none", "none", "seeds"}, want: "unseeded", wantScrapes: 3},
+		{name: "a refusal is no answer", trackers: []string{"refuses", "none"}, want: "unseeded", wantScrapes: 2},
 		{name: "no tracker answers", trackers: []string{"silent", "silent"}, wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -290,7 +296,7 @@ func TestSeeded(t *testing.T) {
 				if kind == "seeds" {
 					seeders[fixtureInfohash] = 5
 				}
-				trs = append(trs, newFakeTracker(t, seeders, kind == "silent"))
+				trs = append(trs, newFakeTracker(t, seeders, kind))
 			}
 			id, _, raw := fakeSource(t, fixtureDict()["name"].(string), trs...)
 			c := fakeChecker(t, &fakeAce{raw: raw, answer: "hashed"}, filepath.Join(t.TempDir(), "ids.json"))
@@ -326,7 +332,7 @@ func TestSeeded(t *testing.T) {
 func TestOneScrapeAsksForEverySourceOfATrackerAndTheFileIsKept(t *testing.T) {
 	t.Parallel()
 	_, ihA, _ := fakeSource(t, "NZAD agiLaL 1080p")
-	tr := newFakeTracker(t, map[string]uint32{ihA: 3}, false)
+	tr := newFakeTracker(t, map[string]uint32{ihA: 3}, "none")
 	idA, _, rawA := fakeSource(t, "NZAD agiLaL 1080p", tr)
 	idB, _, rawB := fakeSource(t, "Kanal Uno 720p", tr)
 	byID := map[string][]byte{idA: rawA, idB: rawB}
