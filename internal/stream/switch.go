@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/PlatanosVerdes/bifrost/internal/config"
-	"github.com/PlatanosVerdes/bifrost/internal/onair"
 )
 
 // A channel's sources do not degrade together (one sat at 0.65-0.95x for minutes while another got
@@ -117,7 +116,7 @@ func (p Policy) judge(current, candidate reading, stillStarving bool) (bool, str
 }
 
 // nextCandidate picks the source to probe: one never probed, in the pool's order, else the one
-// probed longest ago. A source to avoid (looping lately, off air) is probed only when every other one is too.
+// probed longest ago. A source to avoid (looping lately) is probed only when every other one is too.
 func nextCandidate(ids []string, current string, probedAt map[string]time.Time, avoid map[string]bool) string {
 	if rest := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return avoid[id] }); others(rest, current) > 0 {
 		ids = rest
@@ -283,11 +282,6 @@ func (s *stream) maybeProbe(w *swarm) {
 		s.h.probedAt[s.slug] = map[string]time.Time{}
 	}
 	avoid := s.h.loopingLately(pool, settings.Sources.FailedLastFor)
-	for _, id := range pool {
-		if air[id].Verdict == onair.Off {
-			avoid[id] = true
-		}
-	}
 	cand := nextCandidate(pool, current, s.h.probedAt[s.slug], avoid)
 	s.h.probing = s.slug
 	s.h.probedAt[s.slug][cand] = now
