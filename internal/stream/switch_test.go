@@ -432,6 +432,9 @@ func TestNoBetterSourceKeepsThePlayingOne(t *testing.T) {
 	if h.switches["channel-a-1080p"] != 0 || h.lastGood["channel-a-1080p"] != slowSource || h.probing != "" {
 		t.Errorf("switches %d, last good %q, probing %q", h.switches["channel-a-1080p"], short(h.lastGood["channel-a-1080p"]), h.probing)
 	}
+	if f := h.facts[fastSource]; f == nil || f.Outcome != "probed" {
+		t.Errorf("the candidate's facts are %+v, want it probed and still shown", f)
+	}
 }
 
 func TestAFailedProbeLeavesTheStreamAlone(t *testing.T) {
@@ -456,5 +459,8 @@ func TestAFailedProbeLeavesTheStreamAlone(t *testing.T) {
 	defer h.mu.Unlock()
 	if h.probing != "" || h.lastProbe["channel-a-1080p"].IsZero() {
 		t.Error("the failed probe did not release its slot or start the cooldown")
+	}
+	if !h.facts[fastSource].hidden(time.Hour, off) {
+		t.Error("a candidate that never opened is not hidden")
 	}
 }

@@ -156,6 +156,25 @@ every broadcast of the read is translated. Until then, and whenever the catalogu
 The page shows a live source's availability (`92%`) and dims one off air ("No broadcast"); the API
 carries `availability` and `live` per source. A change to `catalogue` applies at the next read.
 
+## Sources that fail to open
+
+A list carries dead sources next to working ones, and the picker showed them as a striped "Failed"
+row beside the source that plays. So a source that fails to open (no video within its wait, an
+engine error, a pick or a probe that never starts, a check that gets nothing) is hidden: an open
+does not try it, a probe passes over it, "Check sources" skips it, and `/api/channels` leaves it out
+of `ids` and `sources` and counts it in `hidden`. The picker says how many ("2 hidden sources") in
+small muted text. A probe that opens and is kept only because the playing source is better is not
+a failure.
+
+Hiding is not the blocklist: nothing is removed, and a hidden source comes back by itself once the
+engine's catalogue lists it live or `sources.hide_failed_for` (24h) has passed since it failed, or
+when it plays or is probed again. It is kept in `STATE_DIR/sources.json` with the rest of what was
+seen of each source, so a restart does not bring it back. A channel whose every source is hidden
+still opens: it tries them all, by the usual order, and the picker shows them. While the slate plays,
+each new look ranks the sources again, so one that failed on the last look gives way to those it hid.
+`hide_failed_for: 0s` turns hiding off: a failed source is then only tried last for
+`sources.failed_last_for`, as before.
+
 ## While nothing delivers
 
 With ffmpeg available (and `slate` not `false`) a channel does not answer with an error. The viewer is

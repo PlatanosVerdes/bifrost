@@ -30,13 +30,24 @@ type SourceFacts struct {
 	Kept     bool      `json:"kept,omitempty"`    // dropped by the list, kept until it fails
 	Loops    int       `json:"loops,omitempty"`   // times it went back to play a stretch again, lately
 	LoopedAt time.Time `json:"looped_at,omitzero"`
-	ThumbAt  time.Time `json:"thumb_at,omitzero"` // filled for the page, never stored, as is Airing
+	ThumbAt  time.Time `json:"thumb_at,omitzero"` // filled for the page, never stored, as are N and Airing
+	N        int       `json:"n,omitempty"`       // its place in the channel's playlist, counting hidden sources
 	onair.Airing
 }
 
 // listed says whether ffmpeg has listed the source's streams yet.
 func (f *SourceFacts) listed() bool {
 	return f != nil && (f.Height > 0 || f.Audio != "")
+}
+
+func (f *SourceFacts) failedWithin(d time.Duration) bool {
+	return f != nil && f.Outcome == "failed" && time.Since(f.SeenAt) < d
+}
+
+// hidden says whether a source that failed to open is kept out of the opens and the page, until the
+// catalogue lists it live or hideFor has passed.
+func (f *SourceFacts) hidden(hideFor time.Duration, air onair.Status) bool {
+	return hideFor > 0 && f.failedWithin(hideFor) && air.Verdict != onair.Live
 }
 
 func (f *SourceFacts) silent() bool {

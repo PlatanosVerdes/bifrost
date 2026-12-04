@@ -268,6 +268,11 @@ func (s *stream) maybeProbe(w *swarm) {
 	pool = slices.DeleteFunc(slices.Clone(pool), func(id string) bool {
 		return unfit(settings, s.h.facts[id], s.h.facts[startedOn]) != ""
 	})
+	if rest := slices.DeleteFunc(slices.Clone(pool), func(id string) bool {
+		return s.h.facts[id].hidden(settings.Sources.HideFailedFor, air[id])
+	}); others(rest, current) > 0 {
+		pool = rest
+	}
 	var due bool
 	if stepUp {
 		last := s.h.lastProbe[s.slug]

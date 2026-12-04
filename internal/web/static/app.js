@@ -199,6 +199,7 @@ class SourcePicker extends LitElement {
     .bar::before { content: ""; position: absolute; inset: 0; border-radius: 4px; background: var(--spectrum);
       clip-path: inset(0 calc(100% - var(--done)) 0 0); transition: clip-path .6s ease-out; }
     @media (prefers-reduced-motion: reduce) { .bar::before { transition: none; } }
+    .hid { margin: 8px 0 0; font-size: 12px; }
     .removed { margin-top: 12px; font-size: 12px; color: var(--muted); }
     .removed summary { cursor: pointer; margin-bottom: 8px; }
     .zoom { position: absolute; inset: 0; background: var(--surface); border-radius: 14px; padding: 18px; display: flex; flex-direction: column; gap: 8px; cursor: zoom-out; }
@@ -313,7 +314,7 @@ class SourcePicker extends LitElement {
   // Numbered in the playlist's order, so a source keeps its number whichever plays.
   ranked() {
     const c = this.channel;
-    return (c.sources?.length ? c.sources : c.ids.map((id) => ({ id }))).map((x, i) => ({ ...x, n: i + 1 }))
+    return (c.sources?.length ? c.sources : c.ids.map((id) => ({ id }))).map((x, i) => ({ ...x, n: x.n ?? i + 1 }))
       .sort((a, b) => offAir(a) - offAir(b) || (a.outcome === "failed") - (b.outcome === "failed") || looping(a) - looping(b) ||
         (b.headroom ?? -1) - (a.headroom ?? -1) || (b.availability ?? 0) - (a.availability ?? 0));
   }
@@ -358,6 +359,7 @@ class SourcePicker extends LitElement {
             <span class="info">${this.facts(x)}</span>
             ${on ? nothing : html`<button class="remove" title=${t("Remove from this channel")} aria-label=${t("Remove source {n} from this channel", { n: x.n })} ?disabled=${pending || edit || c.ids.length < 2} @click=${() => this.block(x, true)}>${trash}</button>`}</li>`;
         })}</ul>
+        ${c.hidden ? html`<p class="hid muted" title=${t("They failed to open, so bifrost skips them until the engine lists them live or some time passes")}>${plural(c.hidden, "{n} hidden source", "{n} hidden sources")}</p>` : nothing}
         ${c.blocked?.length ? html`<details class="removed"><summary>${plural(c.blocked.length, "{n} removed source", "{n} removed sources")}</summary>
           <ul class="panel">${c.blocked.map((x) => {
             const edit = this.edit?.id === x.id ? this.edit : null;

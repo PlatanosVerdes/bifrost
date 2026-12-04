@@ -29,6 +29,9 @@ const es = {
   "{n} sources": "{n} fuentes",
   "{n} removed source": "{n} fuente quitada",
   "{n} removed sources": "{n} fuentes quitadas",
+  "{n} hidden source": "{n} fuente oculta",
+  "{n} hidden sources": "{n} fuentes ocultas",
+  "They failed to open, so bifrost skips them until the engine lists them live or some time passes": "No llegaron a abrir, así que bifrost las salta hasta que el motor las liste en directo o pase un tiempo",
 
   // Channel states
   "Waiting for the broadcast": "Esperando la emisión",
