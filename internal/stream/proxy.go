@@ -37,6 +37,7 @@ type Hub struct {
 	table    *catalog.Catalog
 
 	onAirStatus func(id string) onair.Status // the engine's catalogue of live broadcasts
+	listedLive  func(ctx context.Context, id string) (bool, error)
 
 	mu       sync.Mutex
 	streams  map[string]*stream
@@ -50,7 +51,7 @@ type Hub struct {
 
 	judgeOver     time.Duration                   // the playing source's average over this is what a candidate must beat
 	probing       string                          // the slug probing another source: one probe at a time, Pi-wide
-	retesting     bool                            // a hidden source is being opened again
+	retesting     bool                            // a retest is cutting a thumbnail of a source shown again
 	lastProbe     map[string]time.Time            // slug -> when its last probe ended
 	probedAt      map[string]map[string]time.Time // slug -> content id -> when it was last probed
 	switches      map[string]int                  // slug -> source switches since bifrost started
@@ -958,8 +959,9 @@ type Config struct {
 	Loading     *slate.Slate
 	Catalog     *catalog.Catalog
 	Schedule    *catalog.Schedule
-	Settings    func() *config.Config        // nil keeps the defaults
-	OnAir       func(id string) onair.Status // nil knows nothing of what is on air
+	Settings    func() *config.Config                              // nil keeps the defaults
+	OnAir       func(id string) onair.Status                       // nil knows nothing of what is on air
+	Listed      func(ctx context.Context, id string) (bool, error) // nil never retests a hidden source
 }
 
 func NewHub(cfg Config) *Hub {
@@ -975,5 +977,6 @@ func NewHub(cfg Config) *Hub {
 	if cfg.OnAir != nil {
 		h.onAirStatus = cfg.OnAir
 	}
+	h.listedLive = cfg.Listed
 	return h
 }

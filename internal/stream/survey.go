@@ -118,12 +118,14 @@ func (h *Hub) runSurvey(slug string, todo []string) {
 		h.surveys[slug].Current, h.surveys[slug].Done = id, i
 		h.mu.Unlock()
 		h.waitForSwitches()
-		h.surveyOne(context.Background(), name, id)
+		if !h.surveyOne(context.Background(), name, id) {
+			h.noteOutcome(id, "failed")
+		}
 	}
 }
 
-// surveyOne records nothing of a source it could not open once parent is cancelled.
-func (h *Hub) surveyOne(parent context.Context, name, id string) {
+// surveyOne says whether the source gave video, recording its facts only when it did.
+func (h *Hub) surveyOne(parent context.Context, name, id string) bool {
 	label := name + " [survey " + short(id) + "]"
 	start := time.Now()
 	openBy := start.Add(min(h.settings().Waits.Source, surveyOpenWait))
@@ -134,19 +136,13 @@ func (h *Hub) surveyOne(parent context.Context, name, id string) {
 	target := fmt.Sprintf("%s/ace/getstream?id=%s&pid=bifrost-survey-%d", h.base, id, h.probes.Add(1))
 	resp, session, ok := openEngine(ctx, h.client, target, nil, label, openBy)
 	if !ok {
-		if parent.Err() == nil {
-			h.noteOutcome(id, "failed")
-		}
-		return
+		return false
 	}
 	first, ok := awaitFirstBytes(ctx, resp.Body, label, start, openBy)
 	if !expired.Stop() || !ok {
 		resp.Body.Close()
 		session.stop()
-		if parent.Err() == nil {
-			h.noteOutcome(id, "failed")
-		}
-		return
+		return false
 	}
 	up := feed(ctx, id, resp, first, session)
 	defer up.cancel()
@@ -173,6 +169,10 @@ collect:
 		}
 	}
 	up.cancel()
+	// Cut short by its caller: what it got is no fair look at the source.
+	if parent.Err() != nil {
+		return false
+	}
 
 	height, audio := h.thumbs.cutNow(id, buf)
 	log.Printf("[survey] %s: %d KB, %dp, %s, %d peers", label, len(buf)>>10, height, audio, peers)
@@ -185,9 +185,10 @@ collect:
 		}
 		f.SeenAt, f.Outcome = time.Now(), "probed"
 	})
+	return true
 }
 
-// waitForSwitches holds a survey while a pick, a probe or a retest opens a source, so they never add up.
+// waitForSwitches holds a survey while a pick, a probe or a retest's thumbnail opens a source.
 func (h *Hub) waitForSwitches() {
 	for {
 		h.mu.Lock()

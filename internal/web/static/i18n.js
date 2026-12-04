@@ -33,7 +33,7 @@ const es = {
   "Hidden": "Oculta",
   "Hidden: it failed to open. Shown because every source of this channel is hidden": "Oculta: no abrió. Se muestra porque todas las fuentes de este canal están ocultas",
   "{n} hidden sources": "{n} fuentes ocultas",
-  "They failed to open; bifrost retries them quietly and shows one again once it gives video": "No llegaron a abrir; bifrost las vuelve a probar en segundo plano y muestra la que vuelva a dar imagen",
+  "They failed to open; bifrost shows one again once AceStream lists it live": "No llegaron a abrir; bifrost vuelve a mostrar la que AceStream liste en directo",
 
   // Channel states
   "Waiting for the broadcast": "Esperando la emisión",

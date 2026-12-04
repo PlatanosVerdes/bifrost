@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/PlatanosVerdes/bifrost/internal/access"
+	"github.com/PlatanosVerdes/bifrost/internal/acelive"
 	"github.com/PlatanosVerdes/bifrost/internal/catalog"
 	"github.com/PlatanosVerdes/bifrost/internal/config"
 	"github.com/PlatanosVerdes/bifrost/internal/env"
@@ -53,6 +54,7 @@ func main() {
 		Channels: cat.Names,
 	})
 	go air.Run(context.Background())
+	live := acelive.New(acelive.Config{File: filepath.Join(cfg.list.StateDir, "content-ids.json")})
 	h := stream.NewHub(stream.Config{
 		Engine:      cfg.aceserveBaseURL,
 		JellyfinURL: cfg.list.JellyfinURL,
@@ -65,6 +67,7 @@ func main() {
 		Schedule:    sched,
 		Settings:    settings.Current,
 		OnAir:       air.Status,
+		Listed:      live.Listed,
 	})
 	cat.Blocked = catalog.LoadBlocklist(cfg.list.StateDir)
 	factsFile := filepath.Join(cfg.list.StateDir, "sources.json")

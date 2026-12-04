@@ -168,14 +168,25 @@ a failure.
 
 Hiding is not the blocklist: nothing is removed, and a hidden source comes back by itself.
 
-- **Retested in the background.** Every `sources.retest_hidden_every` (10m) bifrost opens the hidden
-  sources again the way "Check sources" does, with a pid of its own so no playing session is touched:
-  one at a time, even those of a channel whose every source is hidden, those the catalogue cannot
-  tell about before those it leaves out, the one tried longest ago first. One that gives video is
-  shown again, with its picture and facts; one that does not stays hidden. A retest never runs next
-  to a probe, a pick, a check or a channel still looking for its first video: it waits for them, and
-  one under way is cut short (recording nothing) the moment one of them starts. `0s` turns it off,
-  leaving only the catalogue and `hide_failed_for` to bring a source back.
+- **Retested in the background, over plain HTTP.** Every `sources.retest_hidden_every` (10m) bifrost
+  asks AceStream whether each hidden source is on air, without opening it: one at a time, even those
+  of a channel whose every source is hidden, those the catalogue cannot tell about before those it
+  leaves out, the one tried longest ago first. It resolves the content id to its infohash on
+  AceStream's `gettorrent` mirrors (`s1`-`s3.torrentstream.info`, `.net`, `.org`), once per id, kept
+  in `STATE_DIR/content-ids.json` since the answer never changes, and looks it up in Ace's index of
+  live channels (`api.acestream.me/all`), downloaded whole at most every 5 minutes. The protocol is as
+  documented by [aceclient](https://github.com/donmerendolo/aceclient).
+  - **In the index**: shown again at once, as `listed` (not played: no picture or height is made up).
+    Only then is it opened, the way "Check sources" does with a pid of its own, for its thumbnail and
+    facts; that open never runs next to a probe, a pick, a check or a channel still looking for its
+    first video, and is cut short the moment one starts. Cut short or with no video, the source stays
+    shown, without a fresh thumbnail.
+  - **Not in the index**: stays hidden, and its last try moves.
+  - **No server knows the id**, or a request fails: left as it is. An id no server knows is asked about
+    again after 6 hours; failing servers (or a 429/503 with `Retry-After`) hold every request back,
+    10 minutes and twice as long after each failure in a row up to 2 hours, or as long as they asked.
+
+  `0s` turns it off, leaving only the catalogue and `hide_failed_for` to bring a source back.
 - **Listed live.** The engine's catalogue listing it live shows it at once.
 - **At most `sources.hide_failed_for`** (24h) from the first of its failures in a row, however often a
   retest failed since; then an open tries it again, last, and a new failure hides it again. Playing

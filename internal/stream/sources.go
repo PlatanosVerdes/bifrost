@@ -29,7 +29,7 @@ type SourceFacts struct {
 	SeenAt   time.Time `json:"seen_at,omitzero"`
 	// Failed is when its failures in a row began; a retest that fails again moves SeenAt, not this.
 	Failed   time.Time `json:"failed,omitzero"`
-	Outcome  string    `json:"outcome,omitempty"` // played, probed, failed
+	Outcome  string    `json:"outcome,omitempty"` // played, probed, listed (live in Ace's index, not opened), failed
 	Kept     bool      `json:"kept,omitempty"`    // dropped by the list, kept until it fails
 	Loops    int       `json:"loops,omitempty"`   // times it went back to play a stretch again, lately
 	LoopedAt time.Time `json:"looped_at,omitzero"`
@@ -198,16 +198,18 @@ func (h *Hub) Failed(id string) bool {
 
 func (h *Hub) noteOutcome(id, outcome string) {
 	now, hideFor := time.Now(), h.settings().Sources.HideFailedFor
-	h.noteSource(id, func(f *SourceFacts) {
-		switch since := cmp.Or(f.Failed, f.SeenAt); {
-		case outcome != "failed":
-		case f.Outcome != "failed" || now.Sub(since) >= hideFor:
-			f.Failed = now
-		default:
-			f.Failed = since
-		}
-		f.Outcome, f.SeenAt = outcome, now
-	})
+	h.noteSource(id, func(f *SourceFacts) { f.note(outcome, now, hideFor) })
+}
+
+func (f *SourceFacts) note(outcome string, now time.Time, hideFor time.Duration) {
+	switch since := cmp.Or(f.Failed, f.SeenAt); {
+	case outcome != "failed":
+	case f.Outcome != "failed" || now.Sub(since) >= hideFor:
+		f.Failed = now
+	default:
+		f.Failed = since
+	}
+	f.Outcome, f.SeenAt = outcome, now
 }
 
 // The playlist's order, so the page numbers a source the same whichever plays.
