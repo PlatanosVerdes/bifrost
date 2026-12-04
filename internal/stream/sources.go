@@ -196,14 +196,14 @@ func (h *Hub) Failed(id string) bool {
 }
 
 func (h *Hub) noteOutcome(id, outcome string) {
-	now := time.Now()
+	now, hideFor := time.Now(), h.settings().Sources.HideFailedFor
 	h.noteSource(id, func(f *SourceFacts) {
-		switch {
+		switch since := cmp.Or(f.Failed, f.SeenAt); {
 		case outcome != "failed":
-		case f.Outcome != "failed":
+		case f.Outcome != "failed" || now.Sub(since) >= hideFor:
 			f.Failed = now
-		case f.Failed.IsZero(): // kept by a version that did not record it
-			f.Failed = f.SeenAt
+		default:
+			f.Failed = since
 		}
 		f.Outcome, f.SeenAt = outcome, now
 	})

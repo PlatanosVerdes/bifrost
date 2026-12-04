@@ -170,13 +170,16 @@ Hiding is not the blocklist: nothing is removed, and a hidden source comes back 
 
 - **Retested in the background.** Every `sources.retest_hidden_every` (10m) bifrost opens the hidden
   sources again the way "Check sources" does, with a pid of its own so no playing session is touched:
-  one at a time, those the catalogue cannot tell about before those it leaves out, the one tried
-  longest ago first. One that gives video is shown again, with its picture and facts; one that does
-  not stays hidden. A pass stops as soon as a probe, a pick, a check or a channel still looking for
-  its first video needs the engine, and a check waits for a retest to end, so they never add up.
+  one at a time, even those of a channel whose every source is hidden, those the catalogue cannot
+  tell about before those it leaves out, the one tried longest ago first. One that gives video is
+  shown again, with its picture and facts; one that does not stays hidden. A retest never runs next
+  to a probe, a pick, a check or a channel still looking for its first video: it waits for them, and
+  one under way is cut short (recording nothing) the moment one of them starts. `0s` turns it off,
+  leaving only the catalogue and `hide_failed_for` to bring a source back.
 - **Listed live.** The engine's catalogue listing it live shows it at once.
 - **At most `sources.hide_failed_for`** (24h) from the first of its failures in a row, however often a
-  retest failed since; then an open tries it again, last. Playing or being probed shows it too.
+  retest failed since; then an open tries it again, last, and a new failure hides it again. Playing
+  or being probed shows it too.
 
 It is kept in `STATE_DIR/sources.json` with the rest of what was seen of each source, so a restart
 does not bring it back. A channel whose every source is hidden still opens: it tries them all, by

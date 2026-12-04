@@ -122,3 +122,37 @@ func TestCheckSourcesSkipsHiddenOnes(t *testing.T) {
 		t.Errorf("checking %d sources, want only the one that is not hidden", body.Checking)
 	}
 }
+
+func TestEveryHiddenSourceIsRetestedEvenWhenAChannelHasNoOther(t *testing.T) {
+	t.Parallel()
+	h := retestHub(t, newSourceEngine(nil), slowSource, fastSource)
+	h.noteOutcome(slowSource, "failed")
+	h.noteOutcome(fastSource, "failed")
+	if got := h.hiddenSources(); len(got) != 2 {
+		t.Errorf("retests %v, want both sources of a channel whose every source is hidden", got)
+	}
+}
+
+func TestARetestIsCutShortWhenAProbeStarts(t *testing.T) {
+	engine := newSourceEngine(nil)
+	engine.dead[fastSource] = true
+	h := retestHub(t, engine, slowSource, fastSource)
+	h.tune(func(c *config.Config) { c.Waits.Source = 5 * time.Second })
+	h.noteOutcome(fastSource, "failed")
+	tried := h.sourcesOf([]string{fastSource})[0].SeenAt
+	time.AfterFunc(300*time.Millisecond, func() {
+		h.mu.Lock()
+		h.probing = "other"
+		h.mu.Unlock()
+	})
+	start := time.Now()
+	h.retestHidden()
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("the retest held the engine %s after the probe started", took)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if f := h.facts[fastSource]; !f.SeenAt.Equal(tried) || h.retesting {
+		t.Errorf("facts %+v, retesting %t; want nothing recorded of a cut retest and the engine released", f, h.retesting)
+	}
+}

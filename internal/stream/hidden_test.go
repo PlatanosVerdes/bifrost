@@ -135,3 +135,14 @@ func TestARetestThatFailsKeepsTheFirstFailureOfAnOldRecord(t *testing.T) {
 		t.Errorf("facts %+v, want hidden since %s and tried now", f, first)
 	}
 }
+
+func TestAFailureAfterTheHideRanOutHidesTheSourceAgain(t *testing.T) {
+	t.Parallel()
+	h := newHub("http://engine")
+	long := time.Now().Add(-25 * time.Hour)
+	h.noteSource("a", func(f *SourceFacts) { f.Outcome, f.SeenAt, f.Failed = "failed", long, long })
+	h.noteOutcome("a", "failed")
+	if got, _ := h.openOrder("ch", []string{"a", "b"}); !slices.Equal(got, []string{"b"}) {
+		t.Errorf("tries %v, want the source hidden again by its new failure", got)
+	}
+}

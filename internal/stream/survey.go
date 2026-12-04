@@ -118,29 +118,34 @@ func (h *Hub) runSurvey(slug string, todo []string) {
 		h.surveys[slug].Current, h.surveys[slug].Done = id, i
 		h.mu.Unlock()
 		h.waitForSwitches()
-		h.surveyOne(name, id)
+		h.surveyOne(context.Background(), name, id)
 	}
 }
 
-func (h *Hub) surveyOne(name, id string) {
+// surveyOne records nothing of a source it could not open once parent is cancelled.
+func (h *Hub) surveyOne(parent context.Context, name, id string) {
 	label := name + " [survey " + short(id) + "]"
 	start := time.Now()
 	openBy := start.Add(min(h.settings().Waits.Source, surveyOpenWait))
-	ctx, cancel := context.WithTimeout(context.Background(), time.Until(openBy)+surveyFor+5*time.Second)
+	ctx, cancel := context.WithTimeout(parent, time.Until(openBy)+surveyFor+5*time.Second)
 	defer cancel()
 	// open() looks at its deadline only between attempts; a request the engine holds would hold the check.
 	expired := time.AfterFunc(time.Until(openBy), cancel)
 	target := fmt.Sprintf("%s/ace/getstream?id=%s&pid=bifrost-survey-%d", h.base, id, h.probes.Add(1))
 	resp, session, ok := openEngine(ctx, h.client, target, nil, label, openBy)
 	if !ok {
-		h.noteOutcome(id, "failed")
+		if parent.Err() == nil {
+			h.noteOutcome(id, "failed")
+		}
 		return
 	}
 	first, ok := awaitFirstBytes(ctx, resp.Body, label, start, openBy)
 	if !expired.Stop() || !ok {
 		resp.Body.Close()
 		session.stop()
-		h.noteOutcome(id, "failed")
+		if parent.Err() == nil {
+			h.noteOutcome(id, "failed")
+		}
 		return
 	}
 	up := feed(ctx, id, resp, first, session)

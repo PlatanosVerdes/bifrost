@@ -881,7 +881,10 @@ func open(ctx context.Context, client *http.Client, target string, headers http.
 			log.Printf("[proxy] %s no stream yet, retrying", ch)
 			lastLog = time.Now()
 		}
-		time.Sleep(retryInterval)
+		select {
+		case <-ctx.Done():
+		case <-time.After(retryInterval):
+		}
 	}
 }
 
