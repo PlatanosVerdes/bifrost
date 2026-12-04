@@ -42,7 +42,7 @@ func TestPageAndAPIHeaders(t *testing.T) {
 }
 
 func TestPageIsServed(t *testing.T) {
-	for path, want := range map[string]string{"/": "bifrost-app", "/app.js": "api/channels", "/vendor/lit-all.min.js": "LitElement", "/favicon.svg": "<svg", "/apple-touch-icon.png": "PNG"} {
+	for path, want := range map[string]string{"/": "bifrost-app", "/app.js": "/api/channels", "/vendor/lit-all.min.js": "LitElement", "/favicon.svg": "<svg", "/apple-touch-icon.png": "PNG"} {
 		rec := httptest.NewRecorder()
 		servePage(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), want) {
@@ -68,17 +68,21 @@ func testAPI(cfg stream.Config) *API {
 func TestChannelLinkServesThePage(t *testing.T) {
 	t.Parallel()
 	cat := &catalog.Catalog{}
-	cat.Set([]string{"nzad-agilal-1080p"}, map[string]*catalog.Group{"nzad-agilal-1080p": {Name: "NZAD agiLaL 1080p", IDs: []string{"aa"}}})
+	cat.Set([]string{"channel-a-1080p"}, map[string]*catalog.Group{"channel-a-1080p": {Name: "Channel A 1080p", IDs: []string{"aa"}}})
 	mux := Routes(testAPI(stream.Config{Engine: "http://127.0.0.1:1", Catalog: cat}), access.New(access.Config{}))
+	link := "/c/" + catalog.Link("channel-a-1080p")
 	for _, c := range []struct {
 		path, want string
 		code       int
 	}{
-		{"/nzad-agilal-1080p", "bifrost-app", http.StatusOK},
-		{"/nzad-agilal-1080p?id=0123456789abcdef0123456789abcdef01234567", "bifrost-app", http.StatusOK},
-		{"/no-such-channel", "404 page not found", http.StatusNotFound},
-		{"/no-such-channel?id=0123456789abcdef0123456789abcdef01234567", "404 page not found", http.StatusNotFound},
-		{"/app.js", "api/channels", http.StatusOK},
+		{link, "bifrost-app", http.StatusOK},
+		{link + "?id=0123456789abcdef0123456789abcdef01234567", "bifrost-app", http.StatusOK},
+		{"/c/00000000", "404 page not found", http.StatusNotFound},
+		{"/c/", "404 page not found", http.StatusNotFound},
+		{link + "/more", "404 page not found", http.StatusNotFound},
+		{"/channel-a-1080p", "404 page not found", http.StatusNotFound},
+		{"/channel-a-1080p?id=0123456789abcdef0123456789abcdef01234567", "404 page not found", http.StatusNotFound},
+		{"/app.js", "/api/channels", http.StatusOK},
 		{"/channel/no-such-channel", "unknown channel", http.StatusNotFound},
 	} {
 		t.Run(c.path, func(t *testing.T) {
@@ -92,5 +96,15 @@ func TestChannelLinkServesThePage(t *testing.T) {
 				t.Errorf("GET %s is served without the page's headers", c.path)
 			}
 		})
+	}
+}
+
+func TestChannelLinkBeforeTheFirstListRead(t *testing.T) {
+	t.Parallel()
+	mux := Routes(testAPI(stream.Config{Engine: "http://127.0.0.1:1"}), access.New(access.Config{}))
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/c/"+catalog.Link("channel-a-1080p"), nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "bifrost-app") {
+		t.Errorf("a link before the list is read: %d, want the page", w.Code)
 	}
 }

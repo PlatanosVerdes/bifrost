@@ -270,6 +270,7 @@ func (h *Hub) ThumbFile(id string) string {
 // ChannelInfo is one channel as the page shows it.
 type ChannelInfo struct {
 	Slug     string          `json:"slug"`
+	Link     string          `json:"link"` // the code of the channel's page, /c/<link>
 	Name     string          `json:"name"`
 	Group    string          `json:"group"`
 	Logo     string          `json:"logo"`
@@ -309,7 +310,7 @@ func (h *Hub) Channels() []ChannelInfo {
 		}
 		order, hidden, allHidden := h.rank(slug, ids, true)
 		shown := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return hidden[id] })
-		out = append(out, ChannelInfo{Slug: slug, Name: g.Name, Group: m3u.Attr(g.Extinf, "group-title"),
+		out = append(out, ChannelInfo{Slug: slug, Link: catalog.Link(slug), Name: g.Name, Group: m3u.Attr(g.Extinf, "group-title"),
 			Logo: m3u.Attr(g.Extinf, "tvg-logo"), TvgID: m3u.Attr(g.Extinf, "tvg-id"), IDs: order,
 			LastOpen: h.lastOpen(slug), Sources: h.sourcesOf(shown), Hidden: len(hidden), Blocked: h.sourcesOf(blocked)})
 		for i := range out[len(out)-1].Sources {

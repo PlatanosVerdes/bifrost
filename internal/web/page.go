@@ -42,14 +42,8 @@ func servePage(w http.ResponseWriter, r *http.Request) {
 	webFiles.ServeHTTP(w, r)
 }
 
-// oneSegment is the x of a path /x, which is a page link to one channel unless it is a file of the page.
-func oneSegment(path string) (string, bool) {
-	x := strings.TrimPrefix(path, "/")
-	return x, x != "" && !strings.Contains(x, "/")
-}
-
-// serveChannelPage answers /<slug> with the page itself, which opens that channel's sources.
-func serveChannelPage(w http.ResponseWriter, r *http.Request) {
+// serveHome answers with the page itself whatever the path, as for a channel's link.
+func serveHome(w http.ResponseWriter, r *http.Request) {
 	home := r.Clone(r.Context())
 	home.URL.Path = "/"
 	servePage(w, home)
@@ -86,18 +80,23 @@ func Routes(a *API, acc *access.Access) *http.ServeMux {
 	mux.HandleFunc("/api/access/members", guarded(acc.ServeMembers))
 	mux.HandleFunc("/api/access/links", guarded(acc.ServeLinks))
 	mux.HandleFunc("/join/{token}", guarded(acc.ServeJoin))
+	// The whole subtree, not GET /c/{link}: /c/ and /c/x/y would otherwise fall through to the proxy.
+	mux.HandleFunc("/c/", func(w http.ResponseWriter, r *http.Request) {
+		// Until the first list read after a start every link is unknown, so it gets the page, not a 404.
+		if a.Catalog.Count() > 0 && a.Catalog.ByLink(strings.TrimPrefix(r.URL.Path, "/c/")) == "" {
+			http.NotFound(w, r)
+			return
+		}
+		guarded(serveHome)(w, r)
+	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if isPage(r.URL.Path) {
 			guarded(servePage)(w, r)
 			return
 		}
-		// Every one-segment path is the page's, so a link the tunnel lets through never reaches the proxy.
-		if slug, ok := oneSegment(r.URL.Path); ok {
-			if a.Catalog.Group(slug) == nil {
-				http.NotFound(w, r)
-				return
-			}
-			guarded(serveChannelPage)(w, r)
+		// No path of one segment reaches the proxy, so nothing the tunnel lets through can open a stream.
+		if !strings.Contains(strings.TrimPrefix(r.URL.Path, "/"), "/") {
+			http.NotFound(w, r)
 			return
 		}
 		a.Hub.Serve(w, r)

@@ -2,6 +2,8 @@
 package catalog
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"sync"
 
 	"github.com/PlatanosVerdes/bifrost/internal/config"
@@ -13,6 +15,7 @@ type Catalog struct {
 	order  []string
 	groups map[string]*Group
 	names  map[string]string // content id -> channel name, for log lines
+	links  map[string]string // Link -> slug
 
 	Blocked  *Blocklist            // sources taken out from the page, left out of every read
 	Settings func() *config.Config // nil reads the defaults
@@ -32,8 +35,14 @@ func (c *Catalog) Set(order []string, groups map[string]*Group) {
 			names[id] = g.Name
 		}
 	}
+	links := map[string]string{}
+	for _, slug := range order {
+		if code := Link(slug); links[code] == "" && groups[slug] != nil {
+			links[code] = slug
+		}
+	}
 	c.mu.Lock()
-	c.order, c.groups, c.names = order, groups, names
+	c.order, c.groups, c.names, c.links = order, groups, names, links
 	c.mu.Unlock()
 }
 
@@ -78,6 +87,20 @@ func (c *Catalog) Group(slug string) *Group {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.groups[slug]
+}
+
+// Link is the opaque code of a channel's page link, so its name stays out of addresses and logs.
+// 32 bits keep a collision unlikely for thousands of channels; should one happen, the first in order wins.
+func Link(slug string) string {
+	sum := sha256.Sum256([]byte(slug))
+	return hex.EncodeToString(sum[:4])
+}
+
+// ByLink is the slug whose Link is code, "" for none.
+func (c *Catalog) ByLink(code string) string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.links[code]
 }
 
 func (c *Catalog) Count() int {
