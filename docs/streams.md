@@ -27,7 +27,7 @@ Each playing stream in `/api/status` carries a `swarm`:
 | `stalls` | Times the engine left `dl` since the stream started |
 | `sampled_at`, `unavailable` | When the engine last answered, and why the last ask failed, if it did |
 
-The page shows it in KB/s next to the channel (`12 peers · 850/820 KB/s`), red below 1, and the
+The page shows it in KB/s next to the channel (`850/820 KB/s`) while it is short or tight, and the
 log says when a channel starts and stops starving. The same numbers are pushed per channel slug
 under their own job, `acestream_streams`, so the list loop's PUT and this one do not wipe each
 other: `acestream_stream_viewers`, `_peers`, `_download_bytes_per_second`,

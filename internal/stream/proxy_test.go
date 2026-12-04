@@ -420,15 +420,16 @@ func TestOpenRecordsTheJellyfinDevice(t *testing.T) {
 	}
 	for i := 0; i < 50; i++ {
 		getJSON(t, srv.URL+"/api/status", &st)
-		if len(st.Recent) == 1 && st.Recent[0].Device != "" {
+		if len(st.Recent) == 1 && st.Recent[0].Viewer != nil {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if len(st.Recent) != 1 || st.Recent[0].Device != "Chrome · Jellyfin Web" {
+	chrome := Viewer{Device: "Chrome", Client: "Jellyfin Web"}
+	if len(st.Recent) != 1 || st.Recent[0].Viewer == nil || *st.Recent[0].Viewer != chrome {
 		t.Errorf("recent = %+v, want the open played on Chrome", st.Recent)
 	}
-	if last := h.status.lastOpen("channel-a-1080p"); last == nil || last.Device != "Chrome · Jellyfin Web" {
+	if last := h.status.lastOpen("channel-a-1080p"); last == nil || last.Viewer == nil || *last.Viewer != chrome {
 		t.Errorf("last open = %+v, want the device too", last)
 	}
 }
@@ -478,10 +479,10 @@ func TestJellyfinSessionsNameTheUser(t *testing.T) {
 	if len(playing) != 1 || playing[0].User != "jorge" {
 		t.Fatalf("got %+v, want one live channel played by jorge", playing)
 	}
-	if got := playing[0].who(); got != "jorge · Samsung TV · Jellyfin for Tizen" {
+	if got := playing[0].name(); got != "jorge, Samsung TV, Jellyfin for Tizen" {
 		t.Errorf("who: %q", got)
 	}
-	if got := (JellyfinPlayback{Device: "Chrome", Client: "Jellyfin Web"}).who(); got != "Chrome · Jellyfin Web" {
+	if got := (Viewer{Device: "Chrome", Client: "Jellyfin Web"}).name(); got != "Chrome, Jellyfin Web" {
 		t.Errorf("who without a user: %q", got)
 	}
 }

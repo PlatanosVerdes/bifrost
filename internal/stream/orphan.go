@@ -6,6 +6,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -127,10 +128,8 @@ func (h *Hub) CloseOrphans(every time.Duration) {
 // JellyfinPlayback is how Jellyfin delivers a live channel. A re-encode on a Pi 4 cannot keep up with
 // 1080p, so a channel that plays a few seconds and stalls shows up here first.
 type JellyfinPlayback struct {
-	Channel   string   `json:"channel"`
-	Client    string   `json:"client"`
-	Device    string   `json:"device"`
-	User      string   `json:"user,omitempty"`
+	Channel string `json:"channel"`
+	Viewer
 	Video     string   `json:"video"` // copy or transcode
 	Audio     string   `json:"audio"`
 	Reasons   []string `json:"reasons,omitempty"`
@@ -140,15 +139,16 @@ type JellyfinPlayback struct {
 	Progress float64 `json:"completion,omitempty"`
 }
 
-// who names the viewer for the page and the log: the Jellyfin user, then the device and client.
-func (p JellyfinPlayback) who() string {
-	parts := []string{}
-	for _, part := range []string{p.User, p.Device, p.Client} {
-		if part != "" {
-			parts = append(parts, part)
-		}
-	}
-	return strings.Join(parts, " · ")
+// Viewer is who plays a channel through Jellyfin.
+type Viewer struct {
+	User   string `json:"user,omitempty"`
+	Device string `json:"device,omitempty"`
+	Client string `json:"client,omitempty"`
+}
+
+// name is the viewer for the log: the Jellyfin user, then the device and client.
+func (v Viewer) name() string {
+	return strings.Join(slices.DeleteFunc([]string{v.User, v.Device, v.Client}, func(s string) bool { return s == "" }), ", ")
 }
 
 func jellyfinSessions(baseURL, apiKey string) ([]JellyfinPlayback, error) {
@@ -193,8 +193,8 @@ func jellyfinSessions(baseURL, apiKey string) ([]JellyfinPlayback, error) {
 		if s.NowPlayingItem == nil || s.NowPlayingItem.Type != "TvChannel" {
 			continue
 		}
-		p := JellyfinPlayback{Channel: s.NowPlayingItem.Name, Client: s.Client, Device: s.DeviceName,
-			User: s.UserName, Video: "copy", Audio: "copy"}
+		p := JellyfinPlayback{Channel: s.NowPlayingItem.Name, Viewer: Viewer{User: s.UserName, Device: s.DeviceName, Client: s.Client},
+			Video: "copy", Audio: "copy"}
 		if t := s.TranscodingInfo; t != nil {
 			if !t.IsVideoDirect {
 				p.Video = "transcode"

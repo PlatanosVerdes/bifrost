@@ -24,7 +24,7 @@ type OpenRecord struct {
 	At      time.Time `json:"at"`
 	Outcome string    `json:"outcome"` // playing, gave_up, abandoned
 	Seconds float64   `json:"seconds"`
-	Device  string    `json:"device,omitempty"`
+	Viewer  *Viewer   `json:"viewer,omitempty"`
 }
 
 type StreamStatus struct {
@@ -75,17 +75,17 @@ func (b *statusBoard) opened(r OpenRecord) {
 	}
 }
 
-func (b *statusBoard) setDevice(at time.Time, device string) {
+func (b *statusBoard) setViewer(at time.Time, v Viewer) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for i := range b.recent {
 		if b.recent[i].At.Equal(at) {
-			b.recent[i].Device = device
+			b.recent[i].Viewer = &v
 		}
 	}
 	for slug, r := range b.last {
 		if r.At.Equal(at) {
-			r.Device = device
+			r.Viewer = &v
 			b.last[slug] = r
 		}
 	}
@@ -109,8 +109,8 @@ func (h *Hub) noteDevice(at time.Time, label string) {
 		}
 		for _, p := range playing {
 			if strings.HasPrefix(label, p.Channel) {
-				h.status.setDevice(at, p.who())
-				log.Printf("[proxy] %s watched by %s", label, p.who())
+				h.status.setViewer(at, p.Viewer)
+				log.Printf("[proxy] %s watched by %s", label, p.name())
 				return
 			}
 		}
