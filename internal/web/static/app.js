@@ -113,9 +113,8 @@ const progress = (done, total) => `--done: ${Math.min(100, Math.round((100 * (do
 const noPicture = svg`<svg class="none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4M4 4l16 16"/></svg>`;
 // Went back to play a stretch again in the last 15 minutes, as bifrost ranks it.
 const looping = (x) => x.loops > 0 && Date.now() - Date.parse(x.looped_at) < 15 * 60 * 1000;
-const offAir = (x) => x.live === false;
 const percent = (share) => Math.round(share * 100);
-const dead = (x) => x.outcome === "failed" || offAir(x);
+const dead = (x) => x.outcome === "failed";
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const thumbSrc = (id, at) => `api/thumbs/${id}?t=${Date.parse(at)}`;
 // A toast hides by itself, but not while the pointer or focus is on it, so its action stays reachable.
@@ -318,14 +317,13 @@ class SourcePicker extends LitElement {
   ranked() {
     const c = this.channel;
     return (c.sources?.length ? c.sources : c.ids.map((id) => ({ id }))).map((x, i) => ({ ...x, n: x.n ?? i + 1 }))
-      .sort((a, b) => offAir(a) - offAir(b) || (a.outcome === "failed") - (b.outcome === "failed") || looping(a) - looping(b) ||
+      .sort((a, b) => (a.outcome === "failed") - (b.outcome === "failed") || looping(a) - looping(b) ||
         (b.headroom ?? -1) - (a.headroom ?? -1) || (b.availability ?? 0) - (a.availability ?? 0));
   }
 
   facts(x) {
     const kept = x.kept ? html`<span class="muted">${t("Not in the list")}</span>` : "";
-    const air = offAir(x) ? html`<span class="muted" title=${t("The engine does not list it among its live broadcasts, so it is tried last")}>${t("No broadcast")}</span>`
-      : x.availability ? html`<span class="muted" title=${t("The engine lists it live, {p}% available", { p: percent(x.availability) })}>${percent(x.availability)}%</span>` : "";
+    const air = x.availability ? html`<span class="muted" title=${t("The engine lists it live, {p}% available", { p: percent(x.availability) })}>${percent(x.availability)}%</span>` : "";
     if (!x.seen_at && x.headroom == null) return [kept, air, html`<span class="muted">${t("Not tried yet")}</span>`].filter(Boolean);
     const tone = x.headroom == null ? "" : swarmTone({ headroom: x.headroom }) || "quick";
     const loops = looping(x) ? html`<span class="warn" title=${t("It went back to play a stretch again; bifrost drops the repeat and tries this source after the rest")}>${plural(x.loops, "{n} loop", "{n} loops")}</span>` : "";

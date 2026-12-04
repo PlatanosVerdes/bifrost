@@ -25,7 +25,6 @@ func TestASourceThatFailedToOpenIsHidden(t *testing.T) {
 		want    string // the sources an open tries, in order
 	}{
 		{name: "hidden after it failed to open", outcome: "failed", want: "bc"},
-		{name: "hidden while off air", outcome: "failed", air: off, want: "bc"},
 		{name: "a probe that kept the playing source is no failure", outcome: "probed", want: "abc"},
 		{name: "a source that played stays", outcome: "played", want: "abc"},
 		{name: "back once the catalogue lists it live", outcome: "failed", air: liveAt(0.9), want: "bca"},

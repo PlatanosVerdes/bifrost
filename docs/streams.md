@@ -134,27 +134,25 @@ stream where it was.
 
 ## What is on air
 
-One evening every source of the list died at once, and bifrost spent some 30 s on each to find out.
-The engine knows better: its catalogue (`/search`) lists every live broadcast with an availability
-(0.75 to 1), and leaves dead ones out. So every `catalogue.refresh` (5m) bifrost reads it, and
-ranks a channel's sources by it when it opens and when it picks one to probe: live ones first, the
-most available first, then those it cannot tell, and those the catalogue leaves out last, with the
-ones that failed lately, even the source that last played: a broadcast the engine no longer lists
-has ended. Never dropped: the catalogue can be wrong. Otherwise the existing rules decide (the last
-good source first, a looping one after the rest, a failed or silent one last), the catalogue orders
-sources within each of them, and a probe skips an off-air source while another is left.
+The engine's catalogue (`/search`) lists every live public broadcast with an availability (0.75 to
+1). So every `catalogue.refresh` (5m) bifrost reads it, and ranks a channel's sources by
+it when it opens and when it picks one to probe: those it lists first, the most available first,
+then the rest in their order. Absence proves nothing: broadcasts of private lists are never in the
+catalogue (nor in Ace's public index, the same set) and play all the same, so a source it leaves out
+is never ranked down or skipped for it. Otherwise the existing rules decide (the last good source
+first, a looping one after the rest, a failed or silent one last), and the catalogue orders sources
+within each of them.
 
 The catalogue names broadcasts by infohash, bifrost knows content ids. The engine translates one in
 1-3 s (`get_content_id`), and the answer never changes, so bifrost asks in the background, one a
 second, broadcasts named like one of its channels first, and keeps the answers in
 `STATE_DIR/infohashes.json`. An infohash the engine says it cannot translate waits 30 minutes; three
-requests in a row that fail on the way rest it for 30 minutes. A source whose content
-id is known and absent from the read is off air; one never translated counts as off air only once
-every broadcast of the read is translated. Until then, and whenever the catalogue cannot be read
-(or `catalogue.enabled` is false), nothing is known and the order is the one above without it.
+requests in a row that fail on the way rest it for 30 minutes. A source is live once its broadcast
+is translated; whenever the catalogue cannot be read (or `catalogue.enabled` is false), nothing is
+known and the order is the one above without it.
 
-The page shows a live source's availability (`92%`) and dims one off air ("No broadcast"); the API
-carries `availability` and `live` per source. A change to `catalogue` applies at the next read.
+The page shows a live source's availability (`92%`); the API carries `availability` per source. A
+change to `catalogue` applies at the next read.
 
 ## Sources that fail to open
 
@@ -170,8 +168,8 @@ Hiding is not the blocklist: nothing is removed, and a hidden source comes back 
 
 - **Retested in the background.** Every `sources.retest_hidden_every` (10m) bifrost asks the
   BitTorrent trackers of each hidden source whether anyone seeds it, and opens only those someone
-  does. That covers every hidden source, even those of a channel whose every source is hidden, those
-  the catalogue cannot tell about before those it leaves out, the one tried longest ago first.
+  does. That covers every hidden source, even those of a channel whose every source is hidden, the
+  one tried longest ago first.
   - **Its swarm**: the content id's transport file, fetched once from AceStream's `gettorrent`
     mirrors (`s1`-`s3.torrentstream.info`, `.net`, `.org`) and kept in `STATE_DIR/content-ids.json`
     since it never changes, names the infohash and the trackers. The protocol is as documented by

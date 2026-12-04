@@ -46,6 +46,10 @@ func (e *engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "down", http.StatusBadGateway)
 			return
 		}
+		if strings.HasPrefix(h, "y") {
+			fmt.Fprint(w, `{"error": {"code": 0, "message": "Cannot load transport file"}}`)
+			return
+		}
 		if h == "" || h[0] != 'h' {
 			fmt.Fprint(w, `{"result":null,"error":"unknown infohash"}`)
 			return
@@ -95,7 +99,7 @@ func TestReadPagesThroughTheCatalogue(t *testing.T) {
 	}
 }
 
-func TestStatusTellsLiveUnknownAndOff(t *testing.T) {
+func TestStatusTellsLiveFromUnknown(t *testing.T) {
 	t.Parallel()
 	read := []entry{{name: "NZAD agiLaL 1080p", items: []item{{"ha", 0.8}, {"hb", 1}}}, {name: "Zeta", items: []item{{"hx", 0.75}}}}
 	for _, tc := range []struct {
@@ -108,11 +112,11 @@ func TestStatusTellsLiveUnknownAndOff(t *testing.T) {
 		want     map[string]Status
 	}{
 		{name: "partly translated", ids: map[string]string{"ha": "ca", "hb": "cb", "hgone": "cgone"}, entries: read,
-			want: map[string]Status{"ca": {0.8, Live}, "cb": {1, Live}, "cgone": {Verdict: Off}, "cnew": {}, "": {}}},
-		{name: "every broadcast translated", ids: map[string]string{"ha": "ca", "hb": "cb", "hx": "cx"}, entries: read,
-			want: map[string]Status{"ca": {0.8, Live}, "cx": {0.75, Live}, "cnew": {Verdict: Off}}},
-		{name: "a failed translation counts as done", ids: map[string]string{"ha": "ca", "hb": "cb"}, failed: []string{"hx"}, entries: read,
-			want: map[string]Status{"cb": {1, Live}, "cnew": {Verdict: Off}}},
+			want: map[string]Status{"ca": {0.8}, "cb": {1}, "cgone": {}, "cnew": {}, "": {}}},
+		{name: "every broadcast translated leaves the rest unknown", ids: map[string]string{"ha": "ca", "hb": "cb", "hx": "cx", "hgone": "cgone"}, entries: read,
+			want: map[string]Status{"ca": {0.8}, "cx": {0.75}, "cgone": {}, "cnew": {}}},
+		{name: "a refused translation leaves the rest unknown", ids: map[string]string{"ha": "ca", "hb": "cb"}, failed: []string{"hx"}, entries: read,
+			want: map[string]Status{"cb": {1}, "cnew": {}}},
 		{name: "catalogue failed", ids: map[string]string{"ha": "ca", "hgone": "cgone"},
 			want: map[string]Status{"ca": {}, "cgone": {}}},
 		{name: "stale read", ids: map[string]string{"ha": "ca", "hgone": "cgone"}, entries: read, readAgo: time.Hour,
@@ -127,7 +131,7 @@ func TestStatusTellsLiveUnknownAndOff(t *testing.T) {
 			c := New(Config{Settings: func() *config.Config { return settings }})
 			c.entries, c.readAt = tc.entries, time.Now().Add(-tc.readAgo)
 			for h, id := range tc.ids {
-				c.remember(h, id)
+				c.ids[h] = id
 			}
 			for _, h := range tc.failed {
 				c.failed[h] = time.Now()
@@ -142,19 +146,19 @@ func TestStatusTellsLiveUnknownAndOff(t *testing.T) {
 	}
 }
 
-func TestCompareRanksLiveThenUnknownThenOff(t *testing.T) {
+func TestCompareRanksLiveThenUnknown(t *testing.T) {
 	t.Parallel()
-	list := []Status{{Verdict: Off}, {}, {0.8, Live}, {1, Live}}
+	list := []Status{{}, {0.8}, {}, {1}}
 	slices.SortStableFunc(list, Status.Compare)
-	if want := []Status{{1, Live}, {0.8, Live}, {}, {Verdict: Off}}; !slices.Equal(list, want) {
+	if want := []Status{{1}, {0.8}, {}, {}}; !slices.Equal(list, want) {
 		t.Errorf("sorted %+v, want %+v", list, want)
 	}
 	for _, tc := range []struct {
 		s    Status
 		want string
-	}{{Status{}, `{}`}, {Status{1, Live}, `{"availability":1,"live":true}`}, {Status{Verdict: Off}, `{"live":false}`}} {
-		if got, _ := json.Marshal(tc.s.Airing()); string(got) != tc.want {
-			t.Errorf("%+v.Airing() = %s, want %s", tc.s, got, tc.want)
+	}{{Status{}, `{}`}, {Status{1}, `{"availability":1}`}} {
+		if got, _ := json.Marshal(tc.s); string(got) != tc.want {
+			t.Errorf("%+v as JSON = %s, want %s", tc.s, got, tc.want)
 		}
 	}
 }
@@ -170,15 +174,15 @@ func TestTranslationTakesChannelNamesFirstAndIsCached(t *testing.T) {
 	if !c.translateMissing(context.Background()) {
 		t.Fatal("the translation rested with an engine that answers")
 	}
-	if got := c.Status("c2"); got != (Status{0.9, Live}) {
+	if got := c.Status("c2"); got != (Status{0.9}) {
 		t.Errorf("Status(c2) = %+v, want live", got)
 	}
-	if got := c.Status("cdead"); got.Verdict != Off {
-		t.Errorf("Status(cdead) = %+v, want off once every broadcast is translated", got)
+	if got := c.Status("cprivate"); got != (Status{}) {
+		t.Errorf("Status(cprivate) = %+v, want unknown although every broadcast is translated", got)
 	}
 
 	again := New(Config{File: c.file})
-	if again.ids["h1"] != "c1" || !again.known["c3"] {
+	if again.ids["h1"] != "c1" || again.ids["h3"] != "c3" {
 		t.Errorf("after a restart the cache holds %v, want the three translations", again.ids)
 	}
 	if s := c.Summary(); s.Broadcasts != 3 || s.Translated != 3 || s.Error != "" {
@@ -212,7 +216,7 @@ func TestAFailedReadKnowsNothing(t *testing.T) {
 	c := newCatalogue(t, e)
 	c.refresh(context.Background())
 	c.translateMissing(context.Background())
-	if got := c.Status("c1"); got.Verdict != Live {
+	if got := c.Status("c1"); got != (Status{0.9}) {
 		t.Fatalf("Status(c1) = %+v, want live", got)
 	}
 	e.failing.Store(true)
@@ -233,7 +237,7 @@ func TestAFailedReadKnowsNothing(t *testing.T) {
 
 func TestAnInfohashTheEngineCannotTranslateIsSettled(t *testing.T) {
 	t.Parallel()
-	e := &engine{total: 4, pages: [][]string{{broadcast(`"A"`, "xbad1", "xbad2", "xbad3", "h1")}}}
+	e := &engine{total: 5, pages: [][]string{{broadcast(`"A"`, "xbad1", "ybad1", "ybad2", "ybad3", "h1")}}}
 	c := newCatalogue(t, e)
 	c.refresh(context.Background())
 	if !c.translateMissing(context.Background()) {
@@ -242,12 +246,12 @@ func TestAnInfohashTheEngineCannotTranslateIsSettled(t *testing.T) {
 	if got := c.missing(); len(got) != 0 {
 		t.Errorf("still to translate %v, want the refused ones left for %s", got, retryFailed)
 	}
-	if got := c.Status("cother"); got.Verdict != Off {
-		t.Errorf("Status(cother) = %+v, want off once every broadcast is translated or refused", got)
+	if got := c.Status("c1"); got != (Status{0.9}) {
+		t.Errorf("Status(c1) = %+v, want live next to the refused ones", got)
 	}
 }
 
-func TestAFailedRequestLeavesTheBroadcastPending(t *testing.T) {
+func TestAFailedRequestIsAskedAgain(t *testing.T) {
 	t.Parallel()
 	e := &engine{total: 2, pages: [][]string{{broadcast(`"A"`, "h1", "h2")}}}
 	c := newCatalogue(t, e)
@@ -256,8 +260,8 @@ func TestAFailedRequestLeavesTheBroadcastPending(t *testing.T) {
 	c.learn("h1", "c1", nil)
 	c.learn("h2", "", fmt.Errorf("timeout"))
 	c.mu.Unlock()
-	if got := c.Status("cother"); got != (Status{}) {
-		t.Errorf("Status(cother) = %+v, want unknown while a broadcast could not be asked about", got)
+	if got := c.missing(); !slices.Equal(got, []string{"h2"}) {
+		t.Errorf("still to translate %v, want the one whose request failed", got)
 	}
 }
 

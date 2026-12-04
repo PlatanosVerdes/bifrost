@@ -1,5 +1,5 @@
-// Package onair reads the engine's catalogue of live broadcasts, so bifrost knows which of its sources
-// are on air before it spends a wait on one that is not.
+// Package onair reads the engine's catalogue of live broadcasts, so bifrost tries the sources it lists
+// first, the most available first.
 package onair
 
 import (
@@ -21,38 +21,15 @@ import (
 	"github.com/PlatanosVerdes/bifrost/internal/guide"
 )
 
-type Verdict int8
-
-// In the order Compare ranks them, with Unknown the zero value.
-const (
-	Live    Verdict = iota - 1
-	Unknown         // not translated yet, or the catalogue could not be read
-	Off             // the catalogue leaves it out
-)
-
-// Status is what the catalogue says of one source.
+// Status is what the catalogue says of one source: its availability while listed live, zero while
+// nothing is known. Absence proves nothing, since private lists' broadcasts are never in the catalogue.
 type Status struct {
-	Availability float64
-	Verdict      Verdict
-}
-
-// Compare puts live sources first, the most available first, then unknown ones, then those off air.
-func (s Status) Compare(o Status) int {
-	return cmp.Or(cmp.Compare(s.Verdict, o.Verdict), cmp.Compare(o.Availability, s.Availability))
-}
-
-// Airing is a Status as the API shows it: Live is absent while nothing is known.
-type Airing struct {
 	Availability float64 `json:"availability,omitempty"`
-	Live         *bool   `json:"live,omitempty"`
 }
 
-func (s Status) Airing() Airing {
-	if s.Verdict == Unknown {
-		return Airing{}
-	}
-	live := s.Verdict == Live
-	return Airing{Availability: s.Availability, Live: &live}
+// Compare puts live sources first, the most available first, then the rest.
+func (s Status) Compare(o Status) int {
+	return cmp.Compare(o.Availability, s.Availability)
 }
 
 type entry struct {
@@ -66,12 +43,14 @@ type item struct {
 }
 
 const (
-	retryFailed   = 30 * time.Minute // an infohash the engine cannot translate, or the engine after three failed requests in a row, waits this long
-	failedInARow  = 3
-	saveEvery     = 25 // content ids learnt between two writes of the cache
-	searchPage    = 1000
-	searchPages   = 50
-	clientTimeout = 30 * time.Second
+	retryFailed  = 30 * time.Minute // an infohash the engine cannot translate, or the engine after three failed requests in a row, waits this long
+	failedInARow = 3
+	saveEvery    = 25 // content ids learnt between two writes of the cache
+	searchPage   = 1000
+	searchPages  = 50
+	// The engine gives up on an infohash it cannot load after 30 s and says so; waiting less took that
+	// answer for an engine that is down.
+	clientTimeout = 60 * time.Second
 )
 
 // errNoContentID is the engine's own answer that it cannot translate an infohash, unlike a request
@@ -101,17 +80,15 @@ type Catalogue struct {
 	readAt  time.Time
 	readErr string
 	ids     map[string]string    // infohash -> content id; they never change
-	known   map[string]bool      // every content id in ids, kept by remember
 	failed  map[string]time.Time // infohashes the engine answered it cannot translate, and when
 	onAir   map[string]float64   // infohash -> availability, from entries
 	live    map[string]float64   // content id -> availability, from entries
-	pending int                  // broadcasts in entries with no content id that the engine has not refused one
 }
 
 func New(cfg Config) *Catalogue {
 	c := &Catalogue{base: cfg.Engine, file: cfg.File, client: &http.Client{Timeout: clientTimeout},
 		settings: cfg.Settings, channels: cfg.Channels, pause: time.Second, wake: make(chan struct{}, 1),
-		ids: map[string]string{}, known: map[string]bool{}, failed: map[string]time.Time{}}
+		ids: map[string]string{}, failed: map[string]time.Time{}}
 	if c.settings == nil {
 		c.settings = config.Default
 	}
@@ -124,13 +101,11 @@ func New(cfg Config) *Catalogue {
 			log.Printf("[onair] %s: %v, translating again", c.file, err)
 		}
 	}
-	for h, id := range cached {
-		c.remember(h, id)
-	}
+	maps.Copy(c.ids, cached)
 	return c
 }
 
-// Status is Unknown unless the catalogue was read lately: with no catalogue bifrost behaves as it did.
+// Status knows nothing unless the catalogue was read lately: with no catalogue bifrost behaves as it did.
 func (c *Catalogue) Status(id string) Status {
 	s := c.settings().Catalogue
 	c.mu.Lock()
@@ -138,14 +113,7 @@ func (c *Catalogue) Status(id string) Status {
 	if id == "" || !s.Enabled || c.entries == nil || time.Since(c.readAt) > 2*s.Refresh {
 		return Status{}
 	}
-	if a, ok := c.live[id]; ok {
-		return Status{Availability: a, Verdict: Live}
-	}
-	// A content id that was never translated may be one of the broadcasts not translated yet.
-	if c.known[id] || c.pending == 0 {
-		return Status{Verdict: Off}
-	}
-	return Status{}
+	return Status{Availability: c.live[id]}
 }
 
 // Summary is the last read for /api/status.
@@ -210,7 +178,7 @@ func (c *Catalogue) refresh(ctx context.Context) {
 
 // judge rebuilds what Status answers from after a read; c.mu is held.
 func (c *Catalogue) judge() {
-	c.onAir, c.live, c.pending = map[string]float64{}, map[string]float64{}, 0
+	c.onAir, c.live = map[string]float64{}, map[string]float64{}
 	for _, e := range c.entries {
 		for _, it := range e.items {
 			c.onAir[it.infohash] = max(c.onAir[it.infohash], it.availability)
@@ -219,8 +187,6 @@ func (c *Catalogue) judge() {
 	for h, a := range c.onAir {
 		if id := c.ids[h]; id != "" {
 			c.live[id] = max(c.live[id], a)
-		} else if _, failed := c.failed[h]; !failed {
-			c.pending++
 		}
 	}
 	if c.entries != nil {
@@ -229,29 +195,18 @@ func (c *Catalogue) judge() {
 }
 
 // learn takes one translation into what judge built, without a rebuild; c.mu is held. A request that
-// failed on the way leaves the broadcast pending, so a live source is never judged off for it.
+// failed on the way is asked again at the next pass.
 func (c *Catalogue) learn(h, id string, err error) {
-	if err != nil && !errors.Is(err, errNoContentID) {
-		return
-	}
-	_, failedBefore := c.failed[h]
-	a, inRead := c.onAir[h]
-	if inRead && !failedBefore && c.ids[h] == "" {
-		c.pending--
-	}
-	if err != nil {
+	switch {
+	case errors.Is(err, errNoContentID):
 		c.failed[h] = time.Now()
-		return
+	case err == nil:
+		delete(c.failed, h)
+		c.ids[h] = id
+		if a, ok := c.onAir[h]; ok {
+			c.live[id] = max(c.live[id], a)
+		}
 	}
-	delete(c.failed, h)
-	c.remember(h, id)
-	if inRead {
-		c.live[id] = max(c.live[id], a)
-	}
-}
-
-func (c *Catalogue) remember(h, id string) {
-	c.ids[h], c.known[id] = id, true
 }
 
 // missing lists the infohashes still to translate: those named like a channel bifrost carries first.
@@ -402,15 +357,30 @@ func (c *Catalogue) contentID(ctx context.Context, infohash string) (string, err
 		Result *struct {
 			ContentID string `json:"content_id"`
 		} `json:"result"`
-		Error string `json:"error"`
+		Error json.RawMessage `json:"error"`
 	}
 	if err := c.get(ctx, "/server/api?api_version=3&method=get_content_id&infohash="+url.QueryEscape(infohash), &body); err != nil {
 		return "", err
 	}
 	if body.Result == nil || body.Result.ContentID == "" {
-		return "", fmt.Errorf("%w: %s", errNoContentID, body.Error)
+		return "", fmt.Errorf("%w: %s", errNoContentID, engineError(body.Error))
 	}
 	return body.Result.ContentID, nil
+}
+
+// engineError reads the engine's error, a string or {"code": 0, "message": "..."}.
+func engineError(raw json.RawMessage) string {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text
+	}
+	var obj struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(raw, &obj) == nil && obj.Message != "" {
+		return obj.Message
+	}
+	return string(raw)
 }
 
 func (c *Catalogue) get(ctx context.Context, path string, v any) error {

@@ -460,7 +460,7 @@ func TestAFailedProbeLeavesTheStreamAlone(t *testing.T) {
 	if h.probing != "" || h.lastProbe["channel-a-1080p"].IsZero() {
 		t.Error("the failed probe did not release its slot or start the cooldown")
 	}
-	if !h.facts[fastSource].hidden(time.Hour, off) {
+	if !h.facts[fastSource].hidden(time.Hour, liveAt(0)) {
 		t.Error("a candidate that never opened is not hidden")
 	}
 }

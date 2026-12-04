@@ -124,8 +124,8 @@ func (h *Hub) engineBusy() bool {
 	return false
 }
 
-// hiddenSources is every hidden source once, even of a channel whose sources are all hidden: unknown
-// to the catalogue before off air, the one tried longest ago first.
+// hiddenSources is every hidden source once, even of a channel whose sources are all hidden, the one
+// tried longest ago first.
 func (h *Hub) hiddenSources() []hiddenSource {
 	order, groups := h.table.All()
 	var all []hiddenSource
@@ -155,7 +155,7 @@ func (h *Hub) hiddenSources() []hiddenSource {
 	})
 	h.mu.Unlock()
 	slices.SortStableFunc(out, func(a, b hiddenSource) int {
-		return cmp.Or(air[a.id].Compare(air[b.id]), tried[a.id].Compare(tried[b.id]))
+		return tried[a.id].Compare(tried[b.id])
 	})
 	return out
 }

@@ -60,8 +60,6 @@ const es = {
   "Not in the list": "No está en la lista",
   "Not tried yet": "Sin probar",
   "Failed": "Falló",
-  "No broadcast": "Sin emisión",
-  "The engine does not list it among its live broadcasts, so it is tried last": "El motor no la lista entre sus emisiones en directo, así que se prueba la última",
   "The engine lists it live, {p}% available": "El motor la lista en directo, {p}% disponible",
   "{n} loop": "{n} bucle",
   "{n} loops": "{n} bucles",
