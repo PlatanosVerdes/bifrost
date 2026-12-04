@@ -357,7 +357,7 @@ class SourcePicker extends LitElement {
             <span class="name"><b>${t("Source {n}", { n: x.n })}</b><span class="id" title=${x.id}>${x.id.slice(0, 8)}</span>${i === 0 && x.headroom != null && !dead(x) ? html`<span class="tag">${t("Best")}</span>` : nothing}${mine && pick.error ? html` <span class="bad">${pick.error}</span>` : nothing}${edit?.error ? html` <span class="bad">${edit.error}</span>` : nothing}</span>
             <span class="acts">${!on && live ? html`<button class="play" title=${t("Play source {n}", { n: x.n })} aria-label=${mine && pending ? t("Switching…") : t("Play source {n}", { n: x.n })} ?disabled=${pending} @click=${() => this.choose(x)}>${mine && pending ? spinner : playIcon}</button>` : nothing}</span>
             <span class="info">${this.facts(x)}</span>
-            ${on ? nothing : html`<button class="remove" title=${t("Remove from this channel")} aria-label=${t("Remove source {n} from this channel", { n: x.n })} ?disabled=${pending || edit || c.ids.length < 2} @click=${() => this.block(x, true)}>${trash}</button>`}</li>`;
+            ${on ? nothing : html`<button class="remove" title=${t("Remove from this channel")} aria-label=${t("Remove source {n} from this channel", { n: x.n })} ?disabled=${pending || edit || c.ids.length + (c.hidden ?? 0) < 2} @click=${() => this.block(x, true)}>${trash}</button>`}</li>`;
         })}</ul>
         ${c.hidden ? html`<p class="hid muted" title=${t("They failed to open, so bifrost skips them until the engine lists them live or some time passes")}>${plural(c.hidden, "{n} hidden source", "{n} hidden sources")}</p>` : nothing}
         ${c.blocked?.length ? html`<details class="removed"><summary>${plural(c.blocked.length, "{n} removed source", "{n} removed sources")}</summary>

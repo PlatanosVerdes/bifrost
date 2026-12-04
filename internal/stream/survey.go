@@ -55,7 +55,6 @@ func (h *Hub) ServeSurvey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, hidden := h.openOrder(slug, ids)
 	h.mu.Lock()
 	if busy := h.surveyBusy(r, slug); busy != "" {
 		h.mu.Unlock()
@@ -72,7 +71,7 @@ func (h *Hub) ServeSurvey(w http.ResponseWriter, r *http.Request) {
 	for _, id := range ids {
 		f := h.facts[id]
 		fresh := f != nil && time.Since(f.SeenAt) < surveyFresh && time.Since(h.thumbs.at(id)) < surveyFresh
-		if id != playing && !fresh && !hidden[id] {
+		if id != playing && !fresh {
 			todo = append(todo, id)
 		}
 	}
