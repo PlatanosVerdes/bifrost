@@ -3,12 +3,9 @@ package stream
 import (
 	"cmp"
 	"context"
-	"errors"
 	"log"
 	"slices"
 	"time"
-
-	"github.com/PlatanosVerdes/bifrost/internal/acelive"
 )
 
 func (h *Hub) RetestHidden() {
@@ -22,61 +19,63 @@ type hiddenSource struct {
 	id, name string
 }
 
-// retestHidden asks AceStream over HTTP whether each hidden source is on air, and opens only those it lists.
+// retestHidden asks the trackers of every hidden source for seeders, and opens only a seeded one.
 func (h *Hub) retestHidden(ctx context.Context) {
-	if h.settings().Sources.RetestHiddenEvery == 0 || h.listedLive == nil {
+	if h.settings().Sources.RetestHiddenEvery == 0 || h.seeded == nil {
 		return
 	}
 	srcs := h.hiddenSources()
-	listed, unknown := 0, 0
-	for i, src := range srcs {
-		live, err := h.listedLive(ctx, src.id)
-		switch {
-		case errors.Is(err, acelive.ErrUnknown):
-			unknown++
-			continue
-		case err != nil:
-			log.Printf("[retest] stopped after %d of %d hidden sources: %v", i, len(srcs), err)
-			return
-		}
-		if h.noteRetest(src.id, live) && live {
-			listed++
-			log.Printf("[retest] %s: %s is listed live, shown again", src.name, short(src.id))
-			h.retestThumb(src)
-		}
+	if len(srcs) == 0 {
+		return
 	}
-	if listed > 0 {
-		log.Printf("[retest] %d hidden sources: %d listed live, %d unknown to AceStream", len(srcs), listed, unknown)
+	ids := make([]string, len(srcs))
+	for i, src := range srcs {
+		ids[i] = src.id
+	}
+	seeded, err := h.seeded(ctx, ids)
+	if err != nil {
+		log.Printf("[retest] %d hidden sources, not all checked: %v", len(srcs), err)
+	}
+	for _, src := range srcs {
+		has, known := seeded[src.id]
+		switch {
+		case !known:
+		case !has:
+			h.noteRetestFailed(src.id)
+		default:
+			video, ran := h.retestOpen(src)
+			switch {
+			case video:
+				log.Printf("[retest] %s: %s gave video, shown again", src.name, short(src.id))
+			case ran:
+				h.noteRetestFailed(src.id)
+			}
+		}
 	}
 }
 
-// noteRetest records a retest only of a source still hidden, so one that played or came back meanwhile keeps that.
-func (h *Hub) noteRetest(id string, listed bool) bool {
-	outcome := "failed"
-	if listed {
-		outcome = "listed"
-	}
-	now, hideFor, air, noted := time.Now(), h.settings().Sources.HideFailedFor, h.onAirStatus(id), false
+// noteRetestFailed records only a source still hidden, so one that played or came back meanwhile keeps that.
+func (h *Hub) noteRetestFailed(id string) {
+	now, hideFor, air := time.Now(), h.settings().Sources.HideFailedFor, h.onAirStatus(id)
 	h.noteSource(id, func(f *SourceFacts) {
-		if noted = f.hidden(hideFor, air); noted {
-			f.note(outcome, now, hideFor)
+		if f.hidden(hideFor, air) {
+			f.note("failed", now, hideFor)
 		}
 	})
-	return noted
 }
 
-// retestThumb opens a source shown again briefly for its picture, only while nothing else opens one,
-// and is cut the moment something does; the source stays shown whatever it gives.
-func (h *Hub) retestThumb(src hiddenSource) {
+// retestOpen opens a seeded source briefly as Check does, only while nothing else opens one, and is
+// cut the moment something does; ran is false when it did not run to the end.
+func (h *Hub) retestOpen(src hiddenSource) (video, ran bool) {
 	if h.thumbs == nil {
-		return
+		return false, false
 	}
 	h.mu.Lock()
 	busy := h.engineBusy()
 	h.retesting = !busy
 	h.mu.Unlock()
 	if busy {
-		return
+		return false, false
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer func() {
@@ -97,13 +96,14 @@ func (h *Hub) retestThumb(src hiddenSource) {
 				needed := h.engineBusy()
 				h.mu.Unlock()
 				if needed {
-					log.Printf("[retest] %s: thumbnail of %s cut short, the engine is needed", src.name, short(src.id))
+					log.Printf("[retest] %s: %s cut short, the engine is needed", src.name, short(src.id))
 					cancel()
 				}
 			}
 		}
 	}()
-	h.surveyOne(ctx, src.name, src.id)
+	video = h.surveyOne(ctx, src.name, src.id)
+	return video, video || ctx.Err() == nil
 }
 
 var retestYieldEvery = 250 * time.Millisecond

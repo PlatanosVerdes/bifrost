@@ -7,13 +7,16 @@ import (
 	"crypto/cipher"
 	"crypto/sha1"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -47,11 +50,11 @@ func transportFile(t *testing.T, dict map[string]any) []byte {
 
 func TestInfohashHashesTheKeysInOrderIncludingProviderSid(t *testing.T) {
 	t.Parallel()
-	got, err := infohash(transportFile(t, fixtureDict()))
+	s, err := readTransport(transportFile(t, fixtureDict()))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != fixtureInfohash {
+	if got := s.Infohash; got != fixtureInfohash {
 		t.Errorf("infohash %s, want %s (without provider_sid it would be %s)", got, fixtureInfohash, fixtureInfohashWithoutSid)
 	}
 }
@@ -68,7 +71,7 @@ func TestInfohashRejectsWhatIsNoTransportFile(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if _, err := infohash(tc.raw); !errors.Is(err, errTransport) {
+			if _, err := readTransport(tc.raw); !errors.Is(err, errTransport) {
 				t.Errorf("error %v, want errTransport", err)
 			}
 		})
@@ -89,104 +92,162 @@ func TestTheSecretsSignAsTheServersExpect(t *testing.T) {
 	}
 }
 
-// fakeAce serves gettorrent and the index, counting the requests to each.
-type fakeAce struct {
-	raw       []byte
-	answer    string // signed, hashed (unsigned, the file hashes to the id), forged, empty, busy
-	index     []string
-	indexFail bool
-	torrents  atomic.Int32
-	indexes   atomic.Int32
-}
-
-func (f *fakeAce) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	switch r.URL.Path {
-	case "/gettorrent":
-		f.torrents.Add(1)
-		q := r.URL.Query()
-		want := q.Get("_s")
-		q.Del("_s")
-		if sign(q) != want {
-			http.Error(w, "bad signature", http.StatusForbidden)
-			return
-		}
-		torrent := base64.StdEncoding.EncodeToString(f.raw)
-		switch f.answer {
-		case "busy":
-			w.Header().Set("Retry-After", "7200")
-			w.WriteHeader(http.StatusServiceUnavailable)
-		case "empty":
-		case "signed":
-			body := fmt.Sprintf(`<?xml version="1.0" encoding="utf-8"?><response r="%s"><torrent>%s</torrent></response>`, q.Get("_r"), torrent)
-			sum := sha1.Sum([]byte(body + responseSecret))
-			fmt.Fprint(w, strings.Replace(body, "<response", fmt.Sprintf(`<response sig="%x"`, sum), 1))
-		case "hashed", "forged":
-			fmt.Fprintf(w, `<response r="0"><torrent>%s</torrent></response>`, torrent)
-		}
-	case "/all":
-		f.indexes.Add(1)
-		if f.indexFail {
-			http.Error(w, "down", http.StatusBadGateway)
-			return
-		}
-		var items []string
-		for _, ih := range f.index {
-			items = append(items, fmt.Sprintf(`{"infohash":%q,"availability":0.9,"name":"NZAD agiLaL 1080p"}`, ih))
-		}
-		fmt.Fprintf(w, "[%s]", strings.Join(items, ","))
-	default:
-		http.NotFound(w, r)
+func TestTrackersAreFlattenedOnceEachInOrder(t *testing.T) {
+	t.Parallel()
+	dict := fixtureDict()
+	dict["trackers"] = []any{"udp://a.example:1/announce http://b.example/announce", []any{"udp://c.example:3", "udp://a.example:1/announce"}}
+	s, err := readTransport(transportFile(t, dict))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"udp://a.example:1/announce", "http://b.example/announce", "udp://c.example:3"}
+	if !slices.Equal(s.Trackers, want) {
+		t.Errorf("trackers %v, want %v", s.Trackers, want)
+	}
+	if got := udpTrackers(s.Trackers); !slices.Equal(got, []string{"a.example:1", "c.example:3"}) {
+		t.Errorf("udp trackers %v", got)
+	}
+	if s.Infohash != fixtureInfohash {
+		t.Errorf("the trackers changed the infohash to %s", s.Infohash)
 	}
 }
 
-func fakeChecker(t *testing.T, f *fakeAce, file string) *Checker {
+// fakeAce serves gettorrent, counting the requests.
+type fakeAce struct {
+	raw      []byte
+	answer   string // signed, hashed (unsigned, the file hashes to the id), forged, empty, busy
+	torrents atomic.Int32
+}
+
+func (f *fakeAce) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.torrents.Add(1)
+	q := r.URL.Query()
+	want := q.Get("_s")
+	q.Del("_s")
+	if r.URL.Path != "/gettorrent" || sign(q) != want {
+		http.Error(w, "bad request", http.StatusForbidden)
+		return
+	}
+	torrent := base64.StdEncoding.EncodeToString(f.raw)
+	switch f.answer {
+	case "busy":
+		w.Header().Set("Retry-After", "7200")
+		w.WriteHeader(http.StatusServiceUnavailable)
+	case "empty":
+	case "signed":
+		body := fmt.Sprintf(`<?xml version="1.0" encoding="utf-8"?><response r="%s"><torrent>%s</torrent></response>`, q.Get("_r"), torrent)
+		sum := sha1.Sum([]byte(body + responseSecret))
+		fmt.Fprint(w, strings.Replace(body, "<response", fmt.Sprintf(`<response sig="%x"`, sum), 1))
+	case "hashed", "forged":
+		fmt.Fprintf(w, `<response r="0"><torrent>%s</torrent></response>`, torrent)
+	}
+}
+
+// fakeTracker answers BEP 15 connect and scrape with the seeders of each infohash; silent ones never answer.
+type fakeTracker struct {
+	addr    string
+	scrapes atomic.Int32
+}
+
+func newFakeTracker(t *testing.T, seeders map[string]uint32, silent bool) *fakeTracker {
+	t.Helper()
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pc.Close() })
+	f := &fakeTracker{addr: pc.LocalAddr().String()}
+	go func() {
+		buf := make([]byte, 2048)
+		for {
+			n, from, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			if silent || n < 16 {
+				continue
+			}
+			action, tid := binary.BigEndian.Uint32(buf[8:12]), buf[12:16]
+			resp := binary.BigEndian.AppendUint32(nil, action)
+			resp = append(resp, tid...)
+			switch action {
+			case actionConnect:
+				resp = binary.BigEndian.AppendUint64(resp, 42)
+			case actionScrape:
+				f.scrapes.Add(1)
+				for i := 16; i+20 <= n; i += 20 {
+					resp = binary.BigEndian.AppendUint32(resp, seeders[hex.EncodeToString(buf[i:i+20])])
+					resp = binary.BigEndian.AppendUint32(resp, 0)
+					resp = binary.BigEndian.AppendUint32(resp, 99)
+				}
+			}
+			pc.WriteTo(resp, from)
+		}
+	}()
+	return f
+}
+
+// fakeSource is a content id served by f, whose transport file lists the trackers given.
+func fakeSource(t *testing.T, name string, trackers ...*fakeTracker) (id, infohash string, raw []byte) {
+	t.Helper()
+	dict := fixtureDict()
+	dict["name"] = name
+	var list []any
+	for _, tr := range trackers {
+		list = append(list, "udp://"+tr.addr+"/announce")
+	}
+	dict["trackers"] = list
+	raw = transportFile(t, dict)
+	s, err := readTransport(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha1.Sum(raw)
+	return hex.EncodeToString(sum[:]), s.Infohash, raw
+}
+
+func fakeChecker(t *testing.T, f http.Handler, file string) *Checker {
 	t.Helper()
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	host := strings.TrimPrefix(srv.URL, "http://")
-	return New(Config{File: file, Hosts: []string{host, host, host}, IndexURL: srv.URL + "/all"})
+	c := New(Config{File: file, Hosts: []string{host, host, host}})
+	c.trackerTimeout = 300 * time.Millisecond
+	return c
 }
 
-func TestListed(t *testing.T) {
+func TestResolve(t *testing.T) {
 	t.Parallel()
-	const otherInfohash = "42e959bffd0dd0f138dd03abf387b4284ece7e30"
 	for _, tc := range []struct {
 		name         string
 		answer       string
-		index        []string
-		indexFail    bool
 		forgeID      bool
-		want         bool
 		wantErr      error // nil: none; errAny: some error other than ErrUnknown
 		wantTorrents int32
 		backingOff   bool
 	}{
-		{name: "signed and listed", answer: "signed", index: []string{otherInfohash, strings.ToUpper(fixtureInfohash)}, want: true, wantTorrents: 1},
-		{name: "unsigned but hashing to the id", answer: "hashed", index: []string{fixtureInfohash}, want: true, wantTorrents: 1},
-		{name: "resolved and not listed", answer: "signed", index: []string{otherInfohash}, wantTorrents: 1},
-		{name: "an answer with no proof is a failed host", answer: "forged", forgeID: true, index: []string{fixtureInfohash}, wantErr: errAny, wantTorrents: 3, backingOff: true},
+		{name: "signed", answer: "signed", wantTorrents: 1},
+		{name: "unsigned but hashing to the id", answer: "hashed", wantTorrents: 1},
+		{name: "an answer with no proof is a failed host", answer: "forged", forgeID: true, wantErr: errAny, wantTorrents: 3, backingOff: true},
 		{name: "two empty answers mean an unknown id", answer: "empty", wantErr: ErrUnknown, wantTorrents: 2},
 		{name: "busy hosts hold resolving back", answer: "busy", wantErr: errAny, wantTorrents: 3, backingOff: true},
-		{name: "the index failing leaves nothing known", answer: "signed", indexFail: true, wantErr: errAny, wantTorrents: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			raw := transportFile(t, fixtureDict())
-			sum := sha1.Sum(raw)
-			id := hex.EncodeToString(sum[:])
+			id, ih, raw := fakeSource(t, "NZAD agiLaL 1080p")
 			if tc.forgeID {
 				id = strings.Repeat("ab", 20)
 			}
-			f := &fakeAce{raw: raw, answer: tc.answer, index: tc.index, indexFail: tc.indexFail}
+			f := &fakeAce{raw: raw, answer: tc.answer}
 			c := fakeChecker(t, f, filepath.Join(t.TempDir(), "ids.json"))
-			got, err := c.Listed(context.Background(), id)
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			s, err := c.swarm(context.Background(), id)
 			switch {
-			case tc.wantErr == nil && err != nil, tc.wantErr == ErrUnknown && !errors.Is(err, ErrUnknown),
+			case tc.wantErr == nil && (err != nil || s.Infohash != ih),
+				tc.wantErr == ErrUnknown && !errors.Is(err, ErrUnknown),
 				tc.wantErr == errAny && (err == nil || errors.Is(err, ErrUnknown)):
-				t.Fatalf("error %v, want %v", err, tc.wantErr)
-			}
-			if got != tc.want {
-				t.Errorf("listed %t, want %t", got, tc.want)
+				t.Fatalf("swarm %+v, error %v; want %v", s, err, tc.wantErr)
 			}
 			if n := f.torrents.Load(); n != tc.wantTorrents {
 				t.Errorf("%d gettorrent requests, want %d", n, tc.wantTorrents)
@@ -194,7 +255,7 @@ func TestListed(t *testing.T) {
 			if tc.answer == "busy" && time.Until(c.resolving.until) < time.Hour {
 				t.Errorf("held back until %s, want the two hours the hosts asked for", c.resolving.until)
 			}
-			c.Listed(context.Background(), id)
+			c.swarm(context.Background(), id)
 			if again := f.torrents.Load() - tc.wantTorrents; again != 0 {
 				t.Errorf("asking again made %d gettorrent requests, want none: resolved, unknown and backing off are all remembered", again)
 			}
@@ -207,28 +268,75 @@ func TestListed(t *testing.T) {
 
 var errAny = errors.New("any error but ErrUnknown")
 
-func TestAResolvedIDIsKeptOnDiskAndTheIndexReadOncePerPass(t *testing.T) {
+func TestSeeded(t *testing.T) {
 	t.Parallel()
-	raw := transportFile(t, fixtureDict())
-	sum := sha1.Sum(raw)
-	id := hex.EncodeToString(sum[:])
+	for _, tc := range []struct {
+		name        string
+		trackers    []string // per tracker: silent, none (0 seeders) or seeds
+		want        string   // seeded, unseeded, or empty when unknown
+		wantErr     bool
+		wantScrapes int32
+	}{
+		{name: "seeders on a tracker", trackers: []string{"none", "seeds"}, want: "seeded", wantScrapes: 2},
+		{name: "none on every tracker that answers", trackers: []string{"silent", "none", "none"}, want: "unseeded", wantScrapes: 2},
+		{name: "no more than three answering trackers", trackers: []string{"none", "none", "none", "seeds"}, want: "unseeded", wantScrapes: 3},
+		{name: "no tracker answers", trackers: []string{"silent", "silent"}, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var trs []*fakeTracker
+			for _, kind := range tc.trackers {
+				seeders := map[string]uint32{}
+				if kind == "seeds" {
+					seeders[fixtureInfohash] = 5
+				}
+				trs = append(trs, newFakeTracker(t, seeders, kind == "silent"))
+			}
+			id, _, raw := fakeSource(t, fixtureDict()["name"].(string), trs...)
+			c := fakeChecker(t, &fakeAce{raw: raw, answer: "hashed"}, filepath.Join(t.TempDir(), "ids.json"))
+			got, err := c.Seeded(context.Background(), []string{id})
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("error %v, want one %t", err, tc.wantErr)
+			}
+			verdict := map[bool]string{true: "seeded", false: "unseeded"}
+			if v, ok := got[id]; ok && verdict[v] != tc.want || !ok && tc.want != "" {
+				t.Errorf("seeded %v, want %q", got, tc.want)
+			}
+			var scrapes int32
+			for _, tr := range trs {
+				scrapes += tr.scrapes.Load()
+			}
+			if scrapes != tc.wantScrapes {
+				t.Errorf("%d scrapes, want %d", scrapes, tc.wantScrapes)
+			}
+			if (c.scraping.wait("") != nil) != tc.wantErr {
+				t.Errorf("backing off %t after the pass, want %t", c.scraping.wait("") != nil, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestOneScrapeAsksForEverySourceOfATrackerAndTheFileIsKept(t *testing.T) {
+	t.Parallel()
+	_, ihA, _ := fakeSource(t, "NZAD agiLaL 1080p")
+	tr := newFakeTracker(t, map[string]uint32{ihA: 3}, false)
+	idA, _, rawA := fakeSource(t, "NZAD agiLaL 1080p", tr)
+	idB, _, rawB := fakeSource(t, "Kanal Uno 720p", tr)
+	byID := map[string][]byte{idA: rawA, idB: rawB}
+	var torrents atomic.Int32
+	mirror := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		torrents.Add(1)
+		fmt.Fprintf(w, `<response r="0"><torrent>%s</torrent></response>`, base64.StdEncoding.EncodeToString(byID[r.URL.Query().Get("pid")]))
+	})
 	file := filepath.Join(t.TempDir(), "ids.json")
-	f := &fakeAce{raw: raw, answer: "signed", index: []string{fixtureInfohash}}
-	if _, err := fakeChecker(t, f, file).Listed(context.Background(), id); err != nil {
-		t.Fatal(err)
+	got, err := fakeChecker(t, mirror, file).Seeded(context.Background(), []string{idA, idB})
+	if err != nil || !got[idA] || got[idB] || len(got) != 2 {
+		t.Fatalf("seeded %v, %v; want the first seeded and the second not", got, err)
 	}
-	restarted := fakeChecker(t, f, file)
-	for range 3 {
-		if listed, err := restarted.Listed(context.Background(), id); err != nil || !listed {
-			t.Fatalf("listed %t, %v after a restart; want true", listed, err)
-		}
+	if n := tr.scrapes.Load(); n != 1 {
+		t.Errorf("%d scrapes, want one for both sources", n)
 	}
-	if n, m := f.torrents.Load(), f.indexes.Load(); n != 1 || m != 2 {
-		t.Errorf("%d gettorrent and %d index requests, want 1 (the id cached on disk) and one index per checker", n, m)
-	}
-	restarted.indexAt = time.Now().Add(-indexFor)
-	restarted.Listed(context.Background(), id)
-	if m := f.indexes.Load(); m != 3 {
-		t.Errorf("%d index requests, want the index read again once it is old", m)
+	if _, err := fakeChecker(t, mirror, file).Seeded(context.Background(), []string{idA, idB}); err != nil || torrents.Load() != 2 {
+		t.Errorf("%d gettorrent requests after a restart (%v), want the two of the first pass only", torrents.Load(), err)
 	}
 }

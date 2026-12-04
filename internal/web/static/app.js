@@ -362,7 +362,7 @@ class SourcePicker extends LitElement {
             <span class="info">${this.facts(x)}</span>
             ${on ? nothing : html`<button class="remove" title=${t("Remove from this channel")} aria-label=${t("Remove source {n} from this channel", { n: x.n })} ?disabled=${pending || edit || c.ids.length + (c.hidden ?? 0) < 2} @click=${() => this.block(x, true)}>${trash}</button>`}</li>`;
         })}</ul>
-        ${c.hidden ? html`<p class="hid muted" title=${t("They failed to open; bifrost shows one again once AceStream lists it live")}>${plural(c.hidden, "{n} hidden source", "{n} hidden sources")}</p>` : nothing}
+        ${c.hidden ? html`<p class="hid muted" title=${t("They failed to open; one comes back once it gives video again")}>${plural(c.hidden, "{n} hidden source", "{n} hidden sources")}</p>` : nothing}
         ${c.blocked?.length ? html`<details class="removed"><summary>${plural(c.blocked.length, "{n} removed source", "{n} removed sources")}</summary>
           <ul class="panel">${c.blocked.map((x) => {
             const edit = this.edit?.id === x.id ? this.edit : null;

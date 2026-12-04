@@ -57,7 +57,7 @@ func (o *outage) Error() string {
 }
 
 // resolve asks the mirrors in turn, from the last one that answered, for the id's transport file.
-func (c *Checker) resolve(ctx context.Context, id string) (string, error) {
+func (c *Checker) resolve(ctx context.Context, id string) (swarm, error) {
 	nonce := strconv.FormatInt(rand.Int64(), 10)
 	q := url.Values{"_n": {engineVersion}, "_p": {"linux"}, "_r": {nonce}, "_v": {engineCode}, "pid": {id}}
 	q.Set("_s", sign(q))
@@ -72,27 +72,27 @@ func (c *Checker) resolve(ctx context.Context, id string) (string, error) {
 			o.last = fmt.Errorf("%s: %w", host, err)
 			o.retryAfter = max(o.retryAfter, retryAfter(err))
 			if ctx.Err() != nil {
-				return "", ctx.Err()
+				return swarm{}, ctx.Err()
 			}
 		case raw == nil:
 			c.first = at
 			if o.unknown++; o.unknown == unknownAfter {
-				return "", ErrUnknown
+				return swarm{}, ErrUnknown
 			}
 		default:
 			c.first = at
 			// A genuine answer that is no transport file will not be one on another mirror either.
-			ih, err := infohash(raw)
+			s, err := readTransport(raw)
 			if err != nil {
-				return "", fmt.Errorf("%w: %v", ErrUnknown, err)
+				return swarm{}, fmt.Errorf("%w: %v", ErrUnknown, err)
 			}
-			return ih, nil
+			return s, nil
 		}
 	}
 	if o.unknown > 0 && o.failed == 0 {
-		return "", ErrUnknown
+		return swarm{}, ErrUnknown
 	}
-	return "", o
+	return swarm{}, o
 }
 
 func sign(q url.Values) string {

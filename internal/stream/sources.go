@@ -29,7 +29,7 @@ type SourceFacts struct {
 	SeenAt   time.Time `json:"seen_at,omitzero"`
 	// Failed is when its failures in a row began; a retest that fails again moves SeenAt, not this.
 	Failed   time.Time `json:"failed,omitzero"`
-	Outcome  string    `json:"outcome,omitempty"` // played, probed, listed (live in Ace's index, not opened), failed
+	Outcome  string    `json:"outcome,omitempty"` // played, probed, failed
 	Kept     bool      `json:"kept,omitempty"`    // dropped by the list, kept until it fails
 	Loops    int       `json:"loops,omitempty"`   // times it went back to play a stretch again, lately
 	LoopedAt time.Time `json:"looped_at,omitzero"`

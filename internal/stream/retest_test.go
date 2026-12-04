@@ -12,29 +12,20 @@ import (
 	"testing"
 	"time"
 
-	"github.com/PlatanosVerdes/bifrost/internal/acelive"
 	"github.com/PlatanosVerdes/bifrost/internal/catalog"
 	"github.com/PlatanosVerdes/bifrost/internal/config"
-	"github.com/PlatanosVerdes/bifrost/internal/onair"
 )
 
-// fakeListed answers Listed from a table, recording the ids asked about.
-type fakeListed struct {
-	mu      sync.Mutex
-	answers map[string]error // nil error: listed when in live
-	live    map[string]bool
-	asked   []string
-	during  func(id string)
+// fakeSeeded answers from a table, recording the ids asked about.
+type fakeSeeded struct {
+	seeded map[string]bool
+	err    error
+	asked  []string
 }
 
-func (f *fakeListed) listed(_ context.Context, id string) (bool, error) {
-	f.mu.Lock()
-	f.asked = append(f.asked, id)
-	f.mu.Unlock()
-	if f.during != nil {
-		f.during(id)
-	}
-	return f.live[id], f.answers[id]
+func (f *fakeSeeded) check(_ context.Context, ids []string) (map[string]bool, error) {
+	f.asked = append(f.asked, ids...)
+	return f.seeded, f.err
 }
 
 // retestHub's engine is nil to fail the test if anything reaches it.
@@ -79,86 +70,93 @@ func (c *sessionCounter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c.Handler.ServeHTTP(w, r)
 }
 
-func TestRetestShowsAListedSourceAndKeepsAnUnlistedOneHidden(t *testing.T) {
+func TestRetest(t *testing.T) {
 	t.Parallel()
-	h := retestHub(t, nil, "v000000000000000000000000000000000000000", slowSource, fastSource)
-	h.onAirStatus = func(id string) onair.Status {
-		if id == slowSource {
-			return off
-		}
-		return onair.Status{}
-	}
-	fake := &fakeListed{live: map[string]bool{fastSource: true}}
-	h.listedLive = fake.listed
-	firstFailed := time.Now().Add(-time.Hour)
-	for _, id := range []string{slowSource, fastSource} {
-		h.noteSource(id, func(f *SourceFacts) { f.Outcome, f.SeenAt, f.Failed = "failed", firstFailed, firstFailed })
-	}
-	if got := h.hiddenSources(); len(got) != 2 || got[0].id != fastSource {
-		t.Fatalf("retests %v, want the source the catalogue cannot tell about before the one off air", got)
-	}
-
-	h.retestHidden(context.Background())
-	settings := h.settings()
-	h.mu.Lock()
-	fast, slow := *h.facts[fastSource], *h.facts[slowSource]
-	h.mu.Unlock()
-	if fast.hidden(settings.Sources.HideFailedFor, onair.Status{}) || fast.Outcome != "listed" || fast.Height != 0 {
-		t.Errorf("the listed source is %+v, want it shown again as listed, with no picture made up", fast)
-	}
-	if !slow.hidden(settings.Sources.HideFailedFor, off) || !slow.SeenAt.After(firstFailed) || !slow.Failed.Equal(firstFailed) {
-		t.Errorf("the unlisted source is %+v, want it still hidden, tried now and hidden since its first failure", slow)
-	}
-}
-
-func TestRetestLeavesSourcesAsTheyAre(t *testing.T) {
-	t.Parallel()
-	outage := errors.New("resolving content ids held back")
 	for _, tc := range []struct {
-		name      string
-		off       bool
-		answers   map[string]error
-		played    string // a source that plays while it is being retested
-		wantAsked []string
-		wantFacts map[string]string // id -> outcome after the pass; SeenAt moves only for a changed one
+		name        string
+		seeded      map[string]bool
+		err         error
+		engine      bool // false: the test fails if anything reaches the engine
+		dead        bool
+		noFFmpeg    bool
+		busy        func(h *Hub)
+		wantOutcome string
+		wantTried   bool // its last try moved
 	}{
-		{name: "retest_hidden_every 0", off: true, wantFacts: map[string]string{slowSource: "failed", fastSource: "failed"}},
-		{name: "an id no server knows is left and the pass goes on", answers: map[string]error{slowSource: acelive.ErrUnknown},
-			wantAsked: []string{slowSource, fastSource}, wantFacts: map[string]string{slowSource: "failed", fastSource: "listed"}},
-		{name: "an outage stops the pass", answers: map[string]error{slowSource: outage},
-			wantAsked: []string{slowSource}, wantFacts: map[string]string{slowSource: "failed", fastSource: "failed"}},
-		{name: "a source that played meanwhile keeps that", played: slowSource,
-			wantAsked: []string{slowSource, fastSource}, wantFacts: map[string]string{slowSource: "played", fastSource: "listed"}},
+		{name: "seeded and gives video: shown again", seeded: map[string]bool{fastSource: true}, engine: true, wantOutcome: "probed", wantTried: true},
+		{name: "no seeders: hidden, no engine", seeded: map[string]bool{fastSource: false}, wantOutcome: "failed", wantTried: true},
+		{name: "seeded but no video: hidden", seeded: map[string]bool{fastSource: true}, engine: true, dead: true, wantOutcome: "failed", wantTried: true},
+		{name: "no tracker answered: untouched", seeded: map[string]bool{}, wantOutcome: "failed"},
+		{name: "the check failed: untouched", err: errors.New("scraping trackers held back"), wantOutcome: "failed"},
+		{name: "seeded while a probe runs: untouched", seeded: map[string]bool{fastSource: true}, busy: func(h *Hub) { h.probing = "other" }, wantOutcome: "failed"},
+		{name: "seeded while a check runs: untouched", seeded: map[string]bool{fastSource: true}, busy: func(h *Hub) { h.surveys["other"] = &SurveyState{Slug: "other"} }, wantOutcome: "failed"},
+		{name: "seeded while a channel opens: untouched", seeded: map[string]bool{fastSource: true}, busy: func(h *Hub) { h.streams["channel:other"] = &stream{} }, wantOutcome: "failed"},
+		{name: "seeded with no ffmpeg: untouched", seeded: map[string]bool{fastSource: true}, noFFmpeg: true, wantOutcome: "failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			h := retestHub(t, nil, slowSource, fastSource)
-			if tc.off {
-				h.tune(func(c *config.Config) { c.Sources.RetestHiddenEvery = 0 })
+			var engine http.Handler
+			var counter *sessionCounter
+			if tc.engine {
+				e := newSourceEngine(map[string]int{fastSource: 100})
+				e.dead[fastSource] = tc.dead
+				counter = &sessionCounter{Handler: e}
+				engine = counter
 			}
-			fake := &fakeListed{answers: tc.answers, live: map[string]bool{fastSource: true}}
-			fake.during = func(id string) {
-				if id == tc.played {
-					h.noteOutcome(id, "played")
-				}
+			h := retestHub(t, engine, slowSource, fastSource)
+			if !tc.noFFmpeg {
+				h.thumbs = testThumbs(t)
 			}
-			h.listedLive = fake.listed
-			tried := time.Now().Add(-time.Hour)
-			h.noteSource(slowSource, func(f *SourceFacts) { f.Outcome, f.SeenAt = "failed", tried.Add(-time.Minute) })
-			h.noteSource(fastSource, func(f *SourceFacts) { f.Outcome, f.SeenAt = "failed", tried })
+			fake := &fakeSeeded{seeded: tc.seeded, err: tc.err}
+			h.seeded = fake.check
+			firstFailed := time.Now().Add(-time.Hour)
+			h.noteSource(fastSource, func(f *SourceFacts) { f.Outcome, f.SeenAt, f.Failed = "failed", firstFailed, firstFailed })
+			if tc.busy != nil {
+				tc.busy(h)
+			}
 
 			h.retestHidden(context.Background())
-			if !slices.Equal(fake.asked, tc.wantAsked) {
-				t.Errorf("asked about %v, want %v", fake.asked, tc.wantAsked)
+			if !slices.Equal(fake.asked, []string{fastSource}) {
+				t.Errorf("asked about %v, want only the hidden source", fake.asked)
 			}
-			for id, want := range tc.wantFacts {
-				if got := h.sourcesOf([]string{id})[0]; got.Outcome != want {
-					t.Errorf("%s is %+v, want %s", short(id), got, want)
-				} else if want == "failed" && time.Since(got.SeenAt) < time.Minute {
-					t.Errorf("%s was tried %s, want it untouched", short(id), got.SeenAt)
-				}
+			got := h.sourcesOf([]string{fastSource})[0]
+			if got.Outcome != tc.wantOutcome || got.SeenAt.After(firstFailed) != tc.wantTried {
+				t.Errorf("facts %+v, want outcome %s and tried now %t", got, tc.wantOutcome, tc.wantTried)
+			}
+			if got.Outcome == "failed" && !got.Failed.Equal(firstFailed) {
+				t.Errorf("failing since %s, want its first failure kept", got.Failed)
+			}
+			if counter != nil && counter.max > 1 || h.retesting {
+				t.Errorf("retesting %t after the pass, or more than one session at once", h.retesting)
 			}
 		})
+	}
+}
+
+func TestARetestOpenIsCutShortWhenAProbeStarts(t *testing.T) {
+	t.Parallel()
+	engine := newSourceEngine(nil)
+	engine.dead[fastSource] = true
+	h := retestHub(t, engine, slowSource, fastSource)
+	h.tune(func(c *config.Config) { c.Waits.Source = 5 * time.Second })
+	h.thumbs = testThumbs(t)
+	h.seeded = (&fakeSeeded{seeded: map[string]bool{fastSource: true}}).check
+	h.noteOutcome(fastSource, "failed")
+	tried := h.sourcesOf([]string{fastSource})[0].SeenAt
+	time.AfterFunc(300*time.Millisecond, func() {
+		h.mu.Lock()
+		h.probing = "other"
+		h.mu.Unlock()
+	})
+	start := time.Now()
+	h.retestHidden(context.Background())
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("the retest held the engine %s after the probe started", took)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if f := h.facts[fastSource]; !f.SeenAt.Equal(tried) || h.retesting {
+		t.Errorf("facts %+v, retesting %t; want nothing recorded of a cut open and the engine released", f, h.retesting)
 	}
 }
 
@@ -189,86 +187,12 @@ func TestEveryHiddenSourceIsRetestedEvenWhenAChannelHasNoOther(t *testing.T) {
 	}
 }
 
-func TestAListedSourceGetsItsThumbnailOnlyWhenTheEngineIsFree(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name        string
-		dead        bool
-		noFFmpeg    bool
-		busy        func(h *Hub)
-		wantOpened  int
-		wantOutcome string
-	}{
-		{name: "it gives video", wantOpened: 1, wantOutcome: "probed"},
-		{name: "it gives none and stays shown", dead: true, wantOpened: -1, wantOutcome: "listed"},
-		{name: "no ffmpeg, no thumbnail", noFFmpeg: true, wantOutcome: "listed"},
-		{name: "a probe or a pick is running", busy: func(h *Hub) { h.probing = "other" }, wantOutcome: "listed"},
-		{name: "a check is running", busy: func(h *Hub) { h.surveys["other"] = &SurveyState{Slug: "other"} }, wantOutcome: "listed"},
-		{name: "a channel is looking for its first video", busy: func(h *Hub) { h.streams["channel:other"] = &stream{} }, wantOutcome: "listed"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			engine := newSourceEngine(map[string]int{fastSource: 100})
-			engine.dead[fastSource] = tc.dead
-			counter := &sessionCounter{Handler: engine}
-			h := retestHub(t, counter, slowSource, fastSource)
-			if !tc.noFFmpeg {
-				h.thumbs = testThumbs(t)
-			}
-			h.listedLive = (&fakeListed{live: map[string]bool{fastSource: true}}).listed
-			h.noteOutcome(fastSource, "failed")
-			if tc.busy != nil {
-				tc.busy(h)
-			}
-			h.retestHidden(context.Background())
-			opened := engine.count(engine.opened, fastSource)
-			if tc.wantOpened >= 0 && opened != tc.wantOpened || tc.wantOpened < 0 && opened == 0 {
-				t.Errorf("opened %d times, want %d (-1: at least once)", opened, tc.wantOpened)
-			}
-			if got := h.sourcesOf([]string{fastSource})[0].Outcome; got != tc.wantOutcome {
-				t.Errorf("outcome %q, want %q", got, tc.wantOutcome)
-			}
-			if counter.max > 1 || h.retesting {
-				t.Errorf("%d sessions at once, retesting %t after the pass; want one at a time and the engine released", counter.max, h.retesting)
-			}
-		})
-	}
-}
-
-func TestAThumbnailIsCutShortWhenAProbeStarts(t *testing.T) {
-	t.Parallel()
-	engine := newSourceEngine(nil)
-	engine.dead[fastSource] = true
-	h := retestHub(t, engine, slowSource, fastSource)
-	h.tune(func(c *config.Config) { c.Waits.Source = 5 * time.Second })
-	h.thumbs = testThumbs(t)
-	h.listedLive = (&fakeListed{live: map[string]bool{fastSource: true}}).listed
-	h.noteOutcome(fastSource, "failed")
-	time.AfterFunc(300*time.Millisecond, func() {
-		h.mu.Lock()
-		h.probing = "other"
-		h.mu.Unlock()
-	})
-	start := time.Now()
-	h.retestHidden(context.Background())
-	if took := time.Since(start); took > 2*time.Second {
-		t.Errorf("the thumbnail held the engine %s after the probe started", took)
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if f := h.facts[fastSource]; f.Outcome != "listed" || h.retesting {
-		t.Errorf("facts %+v, retesting %t; want it still shown as listed and the engine released", f, h.retesting)
-	}
-}
-
 func TestARetestRecordsNothingOfASourceNoLongerHidden(t *testing.T) {
 	t.Parallel()
 	h := newHub("http://engine")
 	past := time.Now().Add(-25 * time.Hour)
 	h.noteSource(idA, func(f *SourceFacts) { f.Outcome, f.SeenAt, f.Failed = "failed", past, past })
-	if h.noteRetest(idA, false) {
-		t.Error("noted a retest of a source past hide_failed_for")
-	}
+	h.noteRetestFailed(idA)
 	if f := h.sourcesOf([]string{idA})[0]; !f.Failed.Equal(past) || !f.SeenAt.Equal(past) {
 		t.Errorf("facts %+v, want its first failure kept so it is not hidden for another hide_failed_for", f)
 	}

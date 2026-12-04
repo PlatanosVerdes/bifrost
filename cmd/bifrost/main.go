@@ -67,7 +67,7 @@ func main() {
 		Schedule:    sched,
 		Settings:    settings.Current,
 		OnAir:       air.Status,
-		Listed:      live.Listed,
+		Seeded:      live.Seeded,
 	})
 	cat.Blocked = catalog.LoadBlocklist(cfg.list.StateDir)
 	factsFile := filepath.Join(cfg.list.StateDir, "sources.json")

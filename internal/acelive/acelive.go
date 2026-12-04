@@ -1,5 +1,5 @@
-// Package acelive tells over plain HTTP whether Ace's index of live channels lists a content id, using
-// the protocol as documented by aceclient (https://github.com/donmerendolo/aceclient).
+// Package acelive tells, without the engine, whether anyone seeds an AceStream content id: its transport
+// file names the infohash and trackers (protocol as documented by github.com/donmerendolo/aceclient).
 package acelive
 
 import (
@@ -16,134 +16,161 @@ import (
 )
 
 const (
-	DefaultIndexURL = "https://api.acestream.me/all?api_version=1&api_key=test_api_key"
-
-	hostTimeout  = 8 * time.Second
-	indexTimeout = 30 * time.Second
-	indexFor     = 5 * time.Minute // one download serves a whole retest pass
-	unknownFor   = 6 * time.Hour   // a content id no mirror knows is asked about again after this
-	outageFirst  = 10 * time.Minute
-	outageMax    = 2 * time.Hour
-	askedMax     = 24 * time.Hour // the longest Retry-After honoured
+	hostTimeout    = 8 * time.Second
+	trackerTimeout = 5 * time.Second
+	trackersAsked  = 3             // per source, of those that answer
+	unknownFor     = 6 * time.Hour // a content id no mirror knows is asked about again after this
+	outageFirst    = 10 * time.Minute
+	outageMax      = 2 * time.Hour
+	askedMax       = 24 * time.Hour // the longest Retry-After honoured
 )
 
-var ErrUnknown = errors.New("no AceStream server knows this content id")
+var (
+	ErrUnknown     = errors.New("no AceStream server knows this content id")
+	errNoneAnswers = errors.New("no tracker answered")
+)
 
 type Config struct {
-	File     string   // the content id -> infohash cache
-	Hosts    []string // the gettorrent mirrors, host[:port]; nil uses AceStream's
-	IndexURL string   // empty uses DefaultIndexURL
+	File  string   // the content id -> swarm cache
+	Hosts []string // the gettorrent mirrors, host[:port]; nil uses AceStream's
+}
+
+// swarm is what a content id's transport file says, which never changes.
+type swarm struct {
+	Infohash string   `json:"infohash"`
+	Trackers []string `json:"trackers,omitempty"`
 }
 
 type Checker struct {
-	file     string
-	hosts    []string
-	indexURL string
-	client   *http.Client
+	file           string
+	hosts          []string
+	client         *http.Client
+	trackerTimeout time.Duration
 
-	mu         sync.Mutex // held through each Listed, so one request at a time
-	infohashes map[string]string
-	unknown    map[string]time.Time // content id -> when to ask about it again
-	index      map[string]bool      // the infohashes Ace lists live
-	indexAt    time.Time
-	first      int // the host to ask first: the last one that answered
-	resolving  backoff
-	indexing   backoff
+	mu        sync.Mutex // held through each Seeded, so one pass at a time
+	swarms    map[string]swarm
+	unknown   map[string]time.Time // content id -> when to ask about it again
+	first     int                  // the host to ask first: the last one that answered
+	resolving backoff
+	scraping  backoff
 }
 
 func New(cfg Config) *Checker {
-	c := &Checker{file: cfg.File, hosts: cfg.Hosts, indexURL: cfg.IndexURL, client: &http.Client{},
-		infohashes: map[string]string{}, unknown: map[string]time.Time{}}
+	c := &Checker{file: cfg.File, hosts: cfg.Hosts, client: &http.Client{}, trackerTimeout: trackerTimeout,
+		swarms: map[string]swarm{}, unknown: map[string]time.Time{}}
 	if c.hosts == nil {
 		c.hosts = defaultHosts()
 	}
-	if c.indexURL == "" {
-		c.indexURL = DefaultIndexURL
-	}
 	if b, err := os.ReadFile(c.file); err == nil {
-		if err := json.Unmarshal(b, &c.infohashes); err != nil {
+		if err := json.Unmarshal(b, &c.swarms); err != nil {
 			log.Printf("[acelive] %s: %v, resolving again", c.file, err)
-			c.infohashes = map[string]string{}
+			c.swarms = map[string]swarm{}
 		}
 	}
 	return c
 }
 
-// Listed says whether Ace's index lists the content id live. ErrUnknown when no server knows the
-// id; any other error leaves nothing known, and an outage holds further requests back.
-func (c *Checker) Listed(ctx context.Context, id string) (bool, error) {
+// Seeded says of each content id it could tell about whether a tracker counts seeders for it: true
+// when one does, false when every tracker that answered counts none. An id left out is unknown.
+// The error, if any, says why some were left out.
+func (c *Checker) Seeded(ctx context.Context, ids []string) (map[string]bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	ih, err := c.infohash(ctx, strings.ToLower(id))
-	if err != nil {
-		return false, err
+	if err := c.scraping.wait("scraping trackers"); err != nil {
+		return nil, err
 	}
-	index, err := c.liveIndex(ctx)
-	if err != nil {
-		return false, err
+	var resolveErr error
+	known := map[string]swarm{}
+	var order []string
+	for _, id := range ids {
+		s, err := c.swarm(ctx, strings.ToLower(id))
+		switch {
+		case errors.Is(err, ErrUnknown):
+		case err != nil:
+			resolveErr = err
+		default:
+			known[id] = s
+			order = append(order, id)
+		}
 	}
-	return index[ih], nil
+	out, err := c.scrapeAll(ctx, order, known)
+	c.scraping.record(ctx, err)
+	return out, errors.Join(resolveErr, err)
 }
 
-// infohash never changes for a content id, so a resolved one is kept for good; c.mu is held.
-func (c *Checker) infohash(ctx context.Context, id string) (string, error) {
-	if ih := c.infohashes[id]; ih != "" {
-		return ih, nil
+// scrapeAll asks each tracker once for every source that lists it and still needs an answer.
+func (c *Checker) scrapeAll(ctx context.Context, ids []string, swarms map[string]swarm) (map[string]bool, error) {
+	var trackers []string
+	holders := map[string][]string{}
+	for _, id := range ids {
+		for _, t := range udpTrackers(swarms[id].Trackers) {
+			if holders[t] == nil {
+				trackers = append(trackers, t)
+			}
+			holders[t] = append(holders[t], id)
+		}
+	}
+	out, answers, answered := map[string]bool{}, map[string]int{}, false
+	for _, t := range trackers {
+		var ask []string
+		for _, id := range holders[t] {
+			if !out[id] && answers[id] < trackersAsked {
+				ask = append(ask, id)
+			}
+		}
+		if len(ask) == 0 {
+			continue
+		}
+		hashes := make([]string, len(ask))
+		for i, id := range ask {
+			hashes[i] = swarms[id].Infohash
+		}
+		seeders, err := scrapeUDP(ctx, t, hashes, c.trackerTimeout)
+		if err != nil {
+			continue
+		}
+		answered = true
+		for i, id := range ask {
+			answers[id]++
+			out[id] = out[id] || seeders[i] > 0
+		}
+	}
+	if len(trackers) > 0 && !answered {
+		return out, errNoneAnswers
+	}
+	return out, nil
+}
+
+// swarm resolves a content id once and keeps the answer for good; c.mu is held.
+func (c *Checker) swarm(ctx context.Context, id string) (swarm, error) {
+	if s, ok := c.swarms[id]; ok {
+		return s, nil
 	}
 	if until, ok := c.unknown[id]; ok {
 		if time.Now().Before(until) {
-			return "", ErrUnknown
+			return swarm{}, ErrUnknown
 		}
 		delete(c.unknown, id)
 	}
 	if err := c.resolving.wait("resolving content ids"); err != nil {
-		return "", err
+		return swarm{}, err
 	}
-	ih, err := c.resolve(ctx, id)
+	s, err := c.resolve(ctx, id)
 	c.resolving.record(ctx, err)
 	switch {
 	case errors.Is(err, ErrUnknown):
 		c.unknown[id] = time.Now().Add(unknownFor)
-		return "", err
+		return swarm{}, err
 	case err != nil:
-		return "", fmt.Errorf("resolving %s: %w", id, err)
+		return swarm{}, fmt.Errorf("resolving %s: %w", id, err)
 	}
-	c.infohashes[id] = ih
+	c.swarms[id] = s
 	c.save()
-	return ih, nil
-}
-
-// liveIndex is downloaded whole, so Ace does not learn which channel bifrost asks about; c.mu is held.
-func (c *Checker) liveIndex(ctx context.Context) (map[string]bool, error) {
-	if c.index != nil && time.Since(c.indexAt) < indexFor {
-		return c.index, nil
-	}
-	if err := c.indexing.wait("reading Ace's index"); err != nil {
-		return nil, err
-	}
-	b, err := c.get(ctx, c.indexURL, indexTimeout, 16<<20)
-	var entries []struct {
-		Infohash string `json:"infohash"`
-	}
-	if err == nil {
-		err = json.Unmarshal(b, &entries)
-	}
-	if err == nil && len(entries) == 0 {
-		err = errors.New("no live channels")
-	}
-	c.indexing.record(ctx, err)
-	if err != nil {
-		return nil, fmt.Errorf("reading Ace's index: %w", err)
-	}
-	c.index, c.indexAt = make(map[string]bool, len(entries)), time.Now()
-	for _, e := range entries {
-		c.index[strings.ToLower(e.Infohash)] = true
-	}
-	return c.index, nil
+	return s, nil
 }
 
 func (c *Checker) save() {
-	b, err := json.Marshal(c.infohashes)
+	b, err := json.Marshal(c.swarms)
 	if err == nil {
 		tmp := c.file + ".tmp"
 		if err = os.WriteFile(tmp, b, 0o644); err == nil {

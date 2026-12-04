@@ -168,25 +168,31 @@ a failure.
 
 Hiding is not the blocklist: nothing is removed, and a hidden source comes back by itself.
 
-- **Retested in the background, over plain HTTP.** Every `sources.retest_hidden_every` (10m) bifrost
-  asks AceStream whether each hidden source is on air, without opening it: one at a time, even those
-  of a channel whose every source is hidden, those the catalogue cannot tell about before those it
-  leaves out, the one tried longest ago first. It resolves the content id to its infohash on
-  AceStream's `gettorrent` mirrors (`s1`-`s3.torrentstream.info`, `.net`, `.org`), once per id, kept
-  in `STATE_DIR/content-ids.json` since the answer never changes, and looks it up in Ace's index of
-  live channels (`api.acestream.me/all`), downloaded whole at most every 5 minutes. The protocol is as
-  documented by [aceclient](https://github.com/donmerendolo/aceclient).
-  - **In the index**: shown again at once, as `listed` (not played: no picture or height is made up).
-    Only then is it opened, the way "Check sources" does with a pid of its own, for its thumbnail and
-    facts; that open never runs next to a probe, a pick, a check or a channel still looking for its
-    first video, and is cut short the moment one starts. Cut short or with no video, the source stays
-    shown, without a fresh thumbnail.
-  - **Not in the index**: stays hidden, and its last try moves.
-  - **No server knows the id**, or a request fails: left as it is. An id no server knows is asked about
-    again after 6 hours; failing servers (or a 429/503 with `Retry-After`) hold every request back,
-    10 minutes and twice as long after each failure in a row up to 2 hours, or as long as they asked (up to a day).
+- **Retested in the background.** Every `sources.retest_hidden_every` (10m) bifrost asks the
+  BitTorrent trackers of each hidden source whether anyone seeds it, and opens only those someone
+  does. That covers every hidden source, even those of a channel whose every source is hidden, those
+  the catalogue cannot tell about before those it leaves out, the one tried longest ago first.
+  - **Its swarm**: the content id's transport file, fetched once from AceStream's `gettorrent`
+    mirrors (`s1`-`s3.torrentstream.info`, `.net`, `.org`) and kept in `STATE_DIR/content-ids.json`
+    since it never changes, names the infohash and the trackers. The protocol is as documented by
+    [aceclient](https://github.com/donmerendolo/aceclient).
+  - **The scrape**: a UDP tracker scrape (BEP 15, 5 s per tracker) of the first 3 `udp://` trackers
+    of each source that answer, all hidden sources of a tracker in one request. Only seeders count:
+    dead sources still show many leechers. `http://` trackers are not asked.
+  - **Seeders on a tracker**: it is opened briefly the way "Check sources" does, with a pid of its
+    own, one at a time, never next to a probe, a pick, a check or a channel still looking for its
+    first video, and cut short the moment one starts. Video shows it again with its picture and
+    facts; no video keeps it hidden. Cut short, it is left for the next pass. Without ffmpeg there is
+    no such open, and nothing comes back this way.
+  - **No seeders on any tracker that answered**: stays hidden, and its last try moves. The engine is
+    not touched.
+  - **No tracker answered, no server knows the id, or a request failed**: left as it is. An id no
+    server knows is asked about again after 6 hours. A pass where no tracker answers, or failing
+    `gettorrent` mirrors (or a 429/503 with `Retry-After`), hold those requests back 10 minutes and
+    twice as long after each failure in a row up to 2 hours, or as long as asked (up to a day).
 
-  `0s` turns it off, leaving only the catalogue and `hide_failed_for` to bring a source back.
+  Nothing comes back without giving video. `0s` turns it off, leaving only the catalogue and
+  `hide_failed_for` to bring a source back.
 - **Listed live.** The engine's catalogue listing it live shows it at once.
 - **At most `sources.hide_failed_for`** (24h) from the first of its failures in a row, however often a
   retest failed since; then an open tries it again, last, and a new failure hides it again. Playing

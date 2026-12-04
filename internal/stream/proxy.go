@@ -37,7 +37,7 @@ type Hub struct {
 	table    *catalog.Catalog
 
 	onAirStatus func(id string) onair.Status // the engine's catalogue of live broadcasts
-	listedLive  func(ctx context.Context, id string) (bool, error)
+	seeded      func(ctx context.Context, ids []string) (map[string]bool, error)
 
 	mu       sync.Mutex
 	streams  map[string]*stream
@@ -959,9 +959,9 @@ type Config struct {
 	Loading     *slate.Slate
 	Catalog     *catalog.Catalog
 	Schedule    *catalog.Schedule
-	Settings    func() *config.Config                              // nil keeps the defaults
-	OnAir       func(id string) onair.Status                       // nil knows nothing of what is on air
-	Listed      func(ctx context.Context, id string) (bool, error) // nil never retests a hidden source
+	Settings    func() *config.Config                                            // nil keeps the defaults
+	OnAir       func(id string) onair.Status                                     // nil knows nothing of what is on air
+	Seeded      func(ctx context.Context, ids []string) (map[string]bool, error) // nil never retests a hidden source
 }
 
 func NewHub(cfg Config) *Hub {
@@ -977,6 +977,6 @@ func NewHub(cfg Config) *Hub {
 	if cfg.OnAir != nil {
 		h.onAirStatus = cfg.OnAir
 	}
-	h.listedLive = cfg.Listed
+	h.seeded = cfg.Seeded
 	return h
 }

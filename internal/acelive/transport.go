@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // A transport file is the magic followed by a bencoded dictionary, AES-128-CBC with a fixed key and iv.
@@ -23,11 +24,11 @@ var infohashKeys = []string{"name", "authmethod", "pubkey", "piece_length", "chu
 
 var errTransport = errors.New("not a transport file")
 
-// infohash is the hex infohash of a transport file: sha1 of bencode([[key, value], ...]).
-func infohash(raw []byte) (string, error) {
+// readTransport answers the hex infohash, sha1 of bencode([[key, value], ...]), and the trackers.
+func readTransport(raw []byte) (swarm, error) {
 	dict, err := decryptTransport(raw)
 	if err != nil {
-		return "", err
+		return swarm{}, err
 	}
 	var pairs []any
 	for _, k := range infohashKeys {
@@ -38,7 +39,31 @@ func infohash(raw []byte) (string, error) {
 	var buf bytes.Buffer
 	bencode(&buf, pairs)
 	sum := sha1.Sum(buf.Bytes())
-	return hex.EncodeToString(sum[:]), nil
+	return swarm{Infohash: hex.EncodeToString(sum[:]), Trackers: trackers(dict["trackers"])}, nil
+}
+
+// trackers flattens the announce list: entries may be lists, or several URLs apart by spaces.
+func trackers(v any) []string {
+	var out []string
+	seen := map[string]bool{}
+	var add func(any)
+	add = func(v any) {
+		switch v := v.(type) {
+		case []any:
+			for _, x := range v {
+				add(x)
+			}
+		case string:
+			for _, u := range strings.Fields(v) {
+				if !seen[u] {
+					seen[u] = true
+					out = append(out, u)
+				}
+			}
+		}
+	}
+	add(v)
+	return out
 }
 
 func decryptTransport(raw []byte) (map[string]any, error) {
