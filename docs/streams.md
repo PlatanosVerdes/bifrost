@@ -134,9 +134,8 @@ stream where it was.
 
 ## What is on air
 
-One evening every source of the list died at once, and bifrost spent some 30 s on each to find out.
-The engine knows better: its catalogue (`/search`) lists every live broadcast with an availability
-(0.75 to 1). So every `catalogue.refresh` (5m) bifrost reads it, and ranks a channel's sources by
+The engine's catalogue (`/search`) lists every live public broadcast with an availability (0.75 to
+1). So every `catalogue.refresh` (5m) bifrost reads it, and ranks a channel's sources by
 it when it opens and when it picks one to probe: those it lists first, the most available first,
 then the rest in their order. Absence proves nothing: broadcasts of private lists are never in the
 catalogue (nor in Ace's public index, the same set) and play all the same, so a source it leaves out
