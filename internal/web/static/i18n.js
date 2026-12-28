@@ -167,9 +167,13 @@ const es = {
   "Copied": "Copiado",
   "Copy": "Copiar",
   "Invite link": "Enlace de invitación",
-  "Send it by any chat. It lets one person in, for a week: they sign in with Google or a code sent to their email and become a member.":
-    "Envíalo por cualquier chat. Sirve para que entre una persona durante una semana: inicia sesión con Google o con un código que le llega al correo y pasa a ser miembro.",
+  "Send it by any chat. It lets one person in, until {date}: they sign in with Google or a code sent to their email and become a member.":
+    "Envíalo por cualquier chat. Sirve para que entre una persona, hasta el {date}: inicia sesión con Google o con un código que le llega al correo y pasa a ser miembro.",
   "Create invite link": "Crear enlace de invitación",
+  "How long the link works": "Cuánto tiempo funciona el enlace",
+  "for 1 hour": "durante 1 hora",
+  "for 1 day": "durante 1 día",
+  "for 7 days": "durante 7 días",
   "Whoever opens it first gets in, so send it only to the person you mean.": "Entra quien lo abra primero, así que envíalo solo a la persona que quieres invitar.",
   "Invite links not used yet": "Enlaces de invitación sin usar",
   "Made by you": "Creado por ti",

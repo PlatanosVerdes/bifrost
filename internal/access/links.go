@@ -13,7 +13,13 @@ import (
 	"time"
 )
 
-const joinLinkTTL = 7 * 24 * time.Hour
+// joinLinkTTLs is how long a link may work, by the hours the page asks for.
+var joinLinkTTLs = map[int]time.Duration{
+	0:   7 * 24 * time.Hour,
+	1:   time.Hour,
+	24:  24 * time.Hour,
+	168: 7 * 24 * time.Hour,
+}
 
 type joinLink struct {
 	Group   string    `json:"group"`
@@ -49,13 +55,13 @@ func linkID(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (l *joinLinks) create(group, by string, now time.Time) (token string) {
+func (l *joinLinks) create(group, by string, ttl time.Duration, now time.Time) (token string) {
 	b := make([]byte, 24)
 	rand.Read(b)
 	token = base64.RawURLEncoding.EncodeToString(b)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.byID[linkID(token)] = joinLink{Group: group, By: by, Expires: now.Add(joinLinkTTL).UTC()}
+	l.byID[linkID(token)] = joinLink{Group: group, By: by, Expires: now.Add(ttl).UTC()}
 	l.save()
 	return token
 }
@@ -97,13 +103,15 @@ func (l *joinLinks) mark(token, email string) error {
 	return nil
 }
 
-func (l *joinLinks) revoke(id string) {
+func (l *joinLinks) revoke(id string) (joinLink, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if _, ok := l.byID[id]; ok {
+	j, ok := l.byID[id]
+	if ok {
 		delete(l.byID, id)
 		l.save()
 	}
+	return j, ok
 }
 
 // pending lists links nobody has used yet, and forgets expired ones on the way.

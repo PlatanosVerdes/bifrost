@@ -162,7 +162,7 @@ func TestJoinLinkRevokedAndExpired(t *testing.T) {
 		t.Fatalf("revoked link: %d", w.Code)
 	}
 
-	old := a.links.create("g-own", "boss@example.com", time.Now().Add(-joinLinkTTL-time.Minute))
+	old := a.links.create("g-own", "boss@example.com", time.Hour, time.Now().Add(-time.Hour-time.Minute))
 	if w := join(a, f.tokenFor("bob@example.com", "aud-join"), old); w.Code != 410 {
 		t.Fatalf("expired link: %d", w.Code)
 	}
@@ -174,7 +174,7 @@ func TestJoinLinkRevokedAndExpired(t *testing.T) {
 func TestJoinLinksKeepOnlyHashes(t *testing.T) {
 	dir := t.TempDir()
 	l := loadJoinLinks(dir)
-	token := l.create("g-own", "boss@example.com", time.Now())
+	token := l.create("g-own", "boss@example.com", time.Hour, time.Now())
 	b, err := os.ReadFile(filepath.Join(dir, "join-links.json"))
 	if err != nil || strings.Contains(string(b), token) {
 		t.Fatalf("%v, file %s", err, b)
@@ -256,5 +256,34 @@ func TestJoinLinkUsedBySomeoneAlreadyOnTheListStaysUnused(t *testing.T) {
 	}
 	if reloaded, _ := loadJoinLinks(filepath.Dir(a.links.path)).find(link, time.Now()); reloaded.UsedBy != "" {
 		t.Fatalf("on disk: %+v", reloaded)
+	}
+}
+
+func TestJoinLinkLastsAsLongAsAsked(t *testing.T) {
+	f := newFakeCloudflare(t)
+	for body, want := range map[string]time.Duration{
+		`{"group":"g-own","hours":1}`:   time.Hour,
+		`{"group":"g-own","hours":24}`:  24 * time.Hour,
+		`{"group":"g-own","hours":168}`: 7 * 24 * time.Hour,
+		`{"group":"g-own"}`:             7 * 24 * time.Hour,
+	} {
+		code, got := sendLinks(t, f.joinAccess(t), "POST", f.token("boss@example.com"), body)
+		if code != 200 || len(got.Links) != 1 {
+			t.Fatalf("%s: %d %+v", body, code, got)
+		}
+		for _, l := range got.Links {
+			if left := time.Until(l.Expires); left > want || left < want-time.Minute {
+				t.Errorf("%s: works for %s, want %s", body, left, want)
+			}
+		}
+	}
+	for _, hours := range []string{"-1", "2", "100000"} {
+		a := f.joinAccess(t)
+		if code, _ := sendLinks(t, a, "POST", f.token("boss@example.com"), `{"group":"g-own","hours":`+hours+`}`); code != 400 {
+			t.Errorf("%s hours: %d, want 400", hours, code)
+		}
+		if p := a.links.pending(time.Now()); len(p) != 0 {
+			t.Errorf("%s hours left a link: %v", hours, p)
+		}
 	}
 }
