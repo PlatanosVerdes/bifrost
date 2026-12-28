@@ -27,13 +27,21 @@ they like and is added to the list, by the address Access then vouches for.
 Access never lets someone off the list reach the page, so the link lives under a second Access app
 on `<domain>/join/*` (without the `/*` it would cover `/join` alone), whose only policy lets in anyone who signs in (`Everyone`, with the same login
 methods). bifrost takes that app's tokens (`ACCESS_JOIN_AUD`) on `/join/<token>` and nowhere else.
-A link is 24 random bytes, kept only as a hash, made by an admin, good for a week, and used up by
+A link is 24 random bytes, kept only as a hash, made by an admin, good for the hour, day or week they choose, and used up by
 the first person it adds. It is marked used on disk before that person is added, so a failed write
 lets nobody in rather than letting a second person in after a restart. Someone already on the list
 who opens it (its sender checking it) goes to the page and leaves it unused; the person it let in can
 open it again until it expires. Since anyone can sign in to the join app, a wrong or used link is
 answered from memory, without a call to Cloudflare. A link to a list another app has started to use
 since stops working, as editing it by email would.
+
+## Who did what
+
+Changes are logged with the address Access vouches for, as `[audit] ana@example.com blocked a source on
+"channel-a" source "<id>"`: picking, blocking, unblocking and checking sources, making and revoking invite
+links, joining through one, adding and removing people, and changing roles. A change made without
+Access in front, such as from inside the house, reads `someone not signed in`. Refused changes are not
+logged.
 
 ## Roles
 

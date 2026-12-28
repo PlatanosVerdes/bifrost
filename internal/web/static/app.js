@@ -699,7 +699,7 @@ class ShareDialog extends LitElement {
     h3 { margin: 0 32px 8px 0; font-family: var(--font-display); font-weight: 500; font-size: 20px; }
     .close { position: absolute; top: 14px; right: 14px; }
     p.lead { margin: 0 0 16px; color: var(--muted); font-size: 14px; }
-    form, .copy { display: flex; gap: 8px; }
+    form, .copy, .make { display: flex; gap: 8px; }
     input { flex: 1; min-width: 0; font: inherit; font-size: 14px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; }
     input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .btn { font: inherit; font-size: 14px; font-weight: 600; border-radius: 8px; padding: 9px 14px; cursor: pointer; border: 1px solid var(--line); background: var(--chip); color: var(--ink); white-space: nowrap; }
@@ -720,7 +720,7 @@ class ShareDialog extends LitElement {
     .fixed { font-size: 12px; color: var(--muted); }
   `];
 
-  constructor() { super(); this.data = null; this.error = ""; this.busy = false; this.copied = false; this.created = ""; }
+  constructor() { super(); this.data = null; this.error = ""; this.busy = false; this.copied = false; this.created = ""; this.hours = 24; }
 
   async open() {
     this.error = ""; this.data = null; this.created = "";
@@ -759,7 +759,7 @@ class ShareDialog extends LitElement {
   }
 
   async createLink(group) {
-    if (await this.change("POST", { group: group.id }, "/api/access/links")) this.created = this.data.created;
+    if (await this.change("POST", { group: group.id, hours: this.hours }, "/api/access/links")) { this.created = this.data.created; this.createdUntil = this.data.expires; }
   }
 
   copy(text) {
@@ -795,13 +795,15 @@ class ShareDialog extends LitElement {
 
   joinSection(group) {
     const links = Object.entries(this.data.links ?? {}).sort(([, a], [, b]) => a.expires.localeCompare(b.expires));
-    const day = (at) => new Date(at).toLocaleDateString([], { day: "numeric", month: "short" });
+    const until = (at) => new Date(at).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
     return html`${this.created
-        ? html`${this.copyBox(this.created, t("Invite link"))}<p class="hint">${t("Send it by any chat. It lets one person in, for a week: they sign in with Google or a code sent to their email and become a member.")}</p>`
-        : html`<button class="btn primary" ?disabled=${this.busy} @click=${() => this.createLink(group)}>${t("Create invite link")}</button>
+        ? html`${this.copyBox(this.created, t("Invite link"))}<p class="hint">${t("Send it by any chat. It lets one person in, until {date}: they sign in with Google or a code sent to their email and become a member.", { date: until(this.createdUntil) })}</p>`
+        : html`<div class="make"><button class="btn primary" ?disabled=${this.busy} @click=${() => this.createLink(group)}>${t("Create invite link")}</button>
+            <select class="role" aria-label=${t("How long the link works")} ?disabled=${this.busy} @change=${(e) => { this.hours = Number(e.target.value); }}>
+              ${[[1, t("for 1 hour")], [24, t("for 1 day")], [168, t("for 7 days")]].map(([h, label]) => html`<option value=${h} ?selected=${h === this.hours}>${label}</option>`)}</select></div>
           <p class="hint">${t("Whoever opens it first gets in, so send it only to the person you mean.")}</p>`}
       ${links.length ? html`<h4>${t("Invite links not used yet")}</h4><ul>${links.map(([id, l]) => html`<li>
-        <span class="who">${l.by === this.access.me?.toLowerCase() ? t("Made by you") : t("Made by {by}", { by: l.by })}<small>${t("works until {date}", { date: day(l.expires) })}</small></span>
+        <span class="who">${l.by === this.access.me?.toLowerCase() ? t("Made by you") : t("Made by {by}", { by: l.by })}<small>${t("works until {date}", { date: until(l.expires) })}</small></span>
         <button class="btn remove" ?disabled=${this.busy} @click=${() => this.change("DELETE", { id }, "/api/access/links")}>${t("Revoke")}</button></li>`)}</ul>` : nothing}`;
   }
 

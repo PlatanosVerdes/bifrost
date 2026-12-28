@@ -223,6 +223,9 @@ func (a *Access) ServeMembers(w http.ResponseWriter, r *http.Request) {
 		var added []string
 		if added, err = a.provider.add(r.Context(), v, body.Group, emails); err == nil {
 			a.invites.record(added, strings.ToLower(v.email), time.Now())
+			if len(added) > 0 {
+				auditf(v.email, "added %s", strings.Join(added, ", "))
+			}
 		}
 	} else {
 		var email []string
@@ -235,6 +238,7 @@ func (a *Access) ServeMembers(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err = a.provider.remove(r.Context(), v, body.Group, email[0]); err == nil {
+			auditf(v.email, "removed %s", email[0])
 			err = a.granted.grant(email[0], false)
 		}
 	}
@@ -261,6 +265,7 @@ func (a *Access) ServeLinks(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Group string `json:"group"`
+		Hours int    `json:"hours"` // how long the link works; 0: the longest
 		ID    string `json:"id"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body); err != nil {
@@ -268,7 +273,9 @@ func (a *Access) ServeLinks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodDelete {
-		a.links.revoke(body.ID)
+		if l, ok := a.links.revoke(body.ID); ok {
+			auditf(v.email, "revoked an invite link made by %s", l.By)
+		}
 		httpx.WriteJSON(w, a.adminPayload(v, s))
 		return
 	}
@@ -277,8 +284,16 @@ func (a *Access) ServeLinks(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusNotFound, i18n.T(r, errNotEditable.Error()))
 		return
 	}
-	token := a.links.create(body.Group, strings.ToLower(v.email), time.Now())
+	ttl, ok := joinLinkTTLs[body.Hours]
+	if !ok {
+		httpx.WriteError(w, http.StatusBadRequest, i18n.T(r, "An invite link works for 1, 24 or 168 hours"))
+		return
+	}
+	now := time.Now()
+	token := a.links.create(body.Group, strings.ToLower(v.email), ttl, now)
+	auditf(v.email, "made an invite link that works for %s", ttl)
 	out := a.adminPayload(v, s)
+	out["expires"] = now.Add(ttl).UTC()
 	out["created"] = s.link + "/join/" + token
 	httpx.WriteJSON(w, out)
 }
@@ -310,7 +325,7 @@ func (a *Access) ServeJoin(w http.ResponseWriter, r *http.Request) {
 
 	// Nothing before the lock calls the provider: anyone can sign in here and try tokens.
 	gone := func() {
-		joinPage(w, r, http.StatusGone, "This invite link no longer works", "Each link lets one person in and lasts a week. Ask whoever sent it for a new one.")
+		joinPage(w, r, http.StatusGone, "This invite link no longer works", "Each link lets one person in, for a limited time. Ask whoever sent it for a new one.")
 	}
 	a.joinMu.Lock()
 	defer a.joinMu.Unlock()
@@ -353,7 +368,7 @@ func (a *Access) ServeJoin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.invites.record(added, link.By, now)
-	log.Printf("[access] %s joined through a link from %s", added[0], link.By)
+	auditf(added[0], "joined through a link from %s", link.By)
 	joined(w, r)
 }
 
@@ -421,7 +436,7 @@ func (a *Access) serveRole(w http.ResponseWriter, r *http.Request, v viewer, s s
 		httpx.WriteError(w, http.StatusServiceUnavailable, i18n.T(r, "Could not save the change. Try again in a moment"))
 		return
 	}
-	log.Printf("[access] %s set %s's role to %s", strings.ToLower(v.email), email[0], role)
+	auditf(v.email, "set %s's role to %s", email[0], role)
 	httpx.WriteJSON(w, a.adminPayload(v, s))
 }
 
